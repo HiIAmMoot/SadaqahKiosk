@@ -4,7 +4,7 @@ Everything deferred across telemetry phases 2c through 5, consolidated and order
 
 Run the sessions in order. Each one assumes the state the previous session left behind, so jumping around means re-provisioning.
 
-**Build under test:** `1.4.0-preview`, versionCode 15.
+**Build under test:** `1.4.1`, versionCode 15.
 
 Four checks are marked **settles debt** — they are the only way to close their `docs/known-debt.md` entry, and phase 6 depends on their result.
 
