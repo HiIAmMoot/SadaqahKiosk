@@ -31,8 +31,7 @@ import java.io.File
  *   gradlew :app:installDebug :app:installDebugAndroidTest
  *   adb shell am instrument -w -e class com.sadaqah.kiosk.DonorScreenShots com.sadaqah.kiosk.test/androidx.test.runner.AndroidJUnitRunner
  *   adb pull /sdcard/Android/data/com.sadaqah.kiosk/files/donor-shots
- * Do not run this on a field kiosk: connectedDebugAndroidTest uninstalls the app
- * and Android deletes getExternalFilesDir when the app is removed.
+ * Do not run this on a field kiosk: it installs a debug build over the kiosk app. Don't use connectedDebugAndroidTest either: it uninstalls the app afterwards, and that deletes the shots.
  */
 @RunWith(AndroidJUnit4::class)
 class DonorScreenShots {

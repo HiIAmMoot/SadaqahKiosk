@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -29,7 +30,8 @@ enum class MaintenanceReason {
 
 @Composable
 fun MaintenanceScreen(
-    settings: Settings
+    settings: Settings,
+    onPleaseWaitTextLayout: ((TextLayoutResult) -> Unit)? = null
 ) {
     val strings = rememberStrings()
     
@@ -72,6 +74,7 @@ fun MaintenanceScreen(
             color = Color(settings.buttonBorderColor),
             fontSize = responsiveSp(40.0),
             textAlign = TextAlign.Center,
+            onTextLayout = { onPleaseWaitTextLayout?.invoke(it) },
         )
         
         Spacer(modifier = Modifier.height(responsiveDp(60.dp)))

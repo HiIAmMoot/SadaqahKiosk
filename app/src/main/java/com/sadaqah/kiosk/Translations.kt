@@ -2330,7 +2330,7 @@ object ArabicStrings : Strings {
     override val thankYouLocalized = "شكراً جزيلاً"
 
     override val maintenance = "صيانة"
-    override val pleaseWait = "يرجى الانتظار..."
+    override val pleaseWait = "يرجى الانتظار…"
 
     override val settings = "الإعدادات"
     override val kioskName = "اسم الكشك"

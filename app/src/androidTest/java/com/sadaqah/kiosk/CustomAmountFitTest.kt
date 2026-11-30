@@ -11,12 +11,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.sadaqah.kiosk.model.Settings
+import com.sadaqah.kiosk.screens.MaintenanceScreen
 import com.sadaqah.kiosk.ui.FitLines
 import com.sadaqah.kiosk.ui.theme.SadaqahKioskTheme
 import org.junit.After
@@ -132,5 +135,19 @@ class CustomAmountFitTest {
         }
         composeRule.waitForIdle()
         assertEquals(25.sp, fittedSize)
+    }
+
+    @Test
+    fun `Arabic maintenance please-wait stays on one line`() {
+        TranslationManager.setLanguage(Language.ARABIC)
+        var layout: TextLayoutResult? = null
+        composeRule.setContent {
+            MaintenanceScreen(
+                settings = Settings(useArabicThankYou = false),
+                onPleaseWaitTextLayout = { layout = it }
+            )
+        }
+        composeRule.waitForIdle()
+        assertEquals(1, layout?.lineCount)
     }
 }
