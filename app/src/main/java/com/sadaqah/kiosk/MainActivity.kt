@@ -161,6 +161,10 @@ class MainActivity : FragmentActivity() {
     private var networkDismissJob: Job? = null
     private var restartCountResetJob: Job? = null
     private var silentLoginWatchdogJob: Job? = null
+    private var loginRetryJob: Job? = null
+    private var loginInFlight = false
+    private var firstFrameDone = false
+    private var loginClosedForOutage = false
     /** The nightly 02:00 maintenance loop. Held so there is exactly one of it
      *  (see [scheduleDailyLoginReset]) and so [onDestroy] can stop it. */
     private var dailyMaintenanceJob: Job? = null
@@ -906,11 +910,15 @@ class MainActivity : FragmentActivity() {
         FirstFrameStartup.onFirstFrame(
             window.decorView,
             heartbeat = { UpdateWatchdogReceiver.recordHeartbeat(this) },
-            afterFirstFrame = { if (loginAfterFirstFrame) authenticate(affiliateKey) }
+            afterFirstFrame = {
+                firstFrameDone = true
+                if (loginAfterFirstFrame) authenticate(affiliateKey)
+            }
         )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 1) loginInFlight = false
         val strings = TranslationManager.currentStrings()
 
         Log.d("ActivityResult", "requestCode=$requestCode resultCode=$resultCode")
@@ -926,8 +934,12 @@ class MainActivity : FragmentActivity() {
         when (requestCode) {
             1 -> {
                 cancelSilentLoginWatchdog()
-                // If network is down, this was an unwanted SumUp login popup — suppress it
-                if (!isNetworkAvailable) {
+                if (loginClosedForOutage) {
+                    loginClosedForOutage = false
+                    Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
+                    stopPairingUnpin()
+                    scheduleAutoPinIfReady()
+                } else if (!isNetworkAvailable) {
                     Log.d("SumUpLogin", "Login result while offline — suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
@@ -1376,6 +1388,7 @@ class MainActivity : FragmentActivity() {
         SumUpState.init(this)
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
+        loginInFlight = true
         if (silent) {
             // Reinit / scheduled refresh: keep pinning, rely on cached SumUp credentials
             // for a transparent re-auth behind the maintenance screen. Whitelisted SumUp
@@ -1934,7 +1947,9 @@ class MainActivity : FragmentActivity() {
     }
 
     fun handleNetworkLost() {
-        when (networkRecoveryManager.onNetworkLost(isLoggedIn, settings.testMode)) {
+        val action = networkRecoveryManager.onNetworkLost(isLoggedIn, settings.testMode)
+        if (action != NetworkLostAction.Ignore) loginRetryJob?.cancel()
+        when (action) {
             NetworkLostAction.Ignore -> return
             NetworkLostAction.ShowOfflineBeforeLogin,
             NetworkLostAction.ShowMaintenanceAndDismissSumUp -> showOfflineAndDismissSumUp()
@@ -1943,13 +1958,15 @@ class MainActivity : FragmentActivity() {
 
     private fun showOfflineAndDismissSumUp() {
         maintenanceReason = MaintenanceReason.NetworkOutage
+        if (!isLoggedIn && loginInFlight) loginClosedForOutage = true
         Log.d("NetworkRecovery", "Network lost — showing offline screen, dismissing SumUp activities")
         networkDismissJob?.cancel()
         networkDismissJob = lifecycleScope.launch {
             repeat(6) { // Try for ~30 seconds
                 // Close SumUp in either state: an interactive login can be open
                 // pre-login, while the silent watchdog identifies an outstanding
-                // reinit only after login. onActivityResult suppresses offline results.
+                // reinit only after login. The result handler labels outage closes
+                // independently of whether connectivity has already returned.
                 if (silentLoginWatchdogJob?.isActive == true) syntheticCloseLogin = "teardown"
                 finishActivity(1)
                 delay(5000L)
@@ -1967,13 +1984,20 @@ class MainActivity : FragmentActivity() {
                 }
             }
             is NetworkRestoredAction.ReturnToLogin -> {
+                loginRetryJob?.cancel()
                 if (maintenanceReason == MaintenanceReason.NetworkOutage) {
                     maintenanceReason = null
                 }
-                if (action.retryLogin && !isLoggedIn && silentLoginWatchdogJob?.isActive != true) {
-                    lifecycleScope.launch {
+                if (action.retryLogin && !firstFrameDone) {
+                    Log.d("NetworkRecovery", "Login retry deferred to first-frame startup")
+                } else if (action.retryLogin) {
+                    loginRetryJob = lifecycleScope.launch {
                         delay(2000L)
-                        authenticate(affiliateKey)
+                        val storedKey = prefs.getString("affiliate_key", null)
+                        if (storedKey.isNullOrEmpty()) return@launch
+                        if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
+                            authenticate(storedKey)
+                        }
                     }
                 }
             }

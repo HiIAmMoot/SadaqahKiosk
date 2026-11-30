@@ -27,7 +27,7 @@ class NetworkRecoveryManager(
     /** Duration of the most recent outage this manager reported on, kept
      *  because [onNetworkRestored] clears its own timestamp before returning
      *  and the caller has no other way to recover the number. 0 until the first
-     *  restoration; an ignored restoration leaves it untouched. */
+     *  restoration; restorations that do not report a logged-in outage leave it untouched. */
     var lastOutageMs: Long = 0L
         private set
 

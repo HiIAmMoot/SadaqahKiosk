@@ -230,7 +230,7 @@ class NetworkRecoveryManagerTest {
         assertEquals(900_000L, m.lastOutageMs)
     }
 
-    /** The spec's other ignore path: logged out during the outage. Distinct
+    /** The pre-login return path: logged out during the outage. Distinct
      *  from the "nothing tracked" case above — this one clears the lost
      *  timestamp without touching lastOutageMs, per the lifecycle table. */
     @Test
