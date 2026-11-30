@@ -17,6 +17,7 @@ import com.sadaqah.kiosk.screens.DonationGridScreen
 import com.sadaqah.kiosk.screens.MaintenanceScreen
 import com.sadaqah.kiosk.screens.NoInternetScreen
 import com.sadaqah.kiosk.screens.ThankYouScreen
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,9 +28,11 @@ import java.io.File
  * screen, so translation length can be checked by eye on a real device.
  * Not an assertion test: run it, then pull the files.
  *
- *   gradlew :app:connectedDebugAndroidTest \
- *     -Pandroid.testInstrumentationRunnerArguments.class=com.sadaqah.kiosk.DonorScreenShots
+ *   gradlew :app:installDebug :app:installDebugAndroidTest
+ *   adb shell am instrument -w -e class com.sadaqah.kiosk.DonorScreenShots com.sadaqah.kiosk.test/androidx.test.runner.AndroidJUnitRunner
  *   adb pull /sdcard/Android/data/com.sadaqah.kiosk/files/donor-shots
+ * Do not run this on a field kiosk: connectedDebugAndroidTest uninstalls the app
+ * and Android deletes getExternalFilesDir when the app is removed.
  */
 @RunWith(AndroidJUnit4::class)
 class DonorScreenShots {
@@ -38,6 +41,11 @@ class DonorScreenShots {
     val rule = createComposeRule()
 
     private val settings = Settings(useArabicThankYou = false)
+
+    @After
+    fun resetLanguage() {
+        TranslationManager.setLanguage(Language.DUTCH)
+    }
 
     private val screens: List<Pair<String, @Composable () -> Unit>> = listOf(
         "grid" to { DonationGridScreen({}, {}, settings, {}, {}) },

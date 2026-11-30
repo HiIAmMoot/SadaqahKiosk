@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.sadaqah.kiosk.ui.FitLines
 import com.sadaqah.kiosk.ui.theme.SadaqahKioskTheme
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -35,6 +36,11 @@ class CustomAmountFitTest {
     private val languageState = mutableStateOf(Language.DUTCH)
     private val fittedSize = mutableStateOf(TextUnit.Unspecified)
     private val overflows = mutableStateMapOf<String, Boolean>()
+
+    @After
+    fun resetLanguage() {
+        TranslationManager.setLanguage(Language.DUTCH)
+    }
 
     @Test
     fun `every language fits at the design size with themed button typography`() {
@@ -60,6 +66,8 @@ class CustomAmountFitTest {
             languageState.value = language
             composeRule.waitForIdle()
             assertEquals("${language.code} chosen size", 25.sp, fittedSize.value)
+            // setLanguage recomposes the theme font before languageState updates; stale lines can remain in the map.
+            // Check the expected keys instead of its size so those transient callbacks do not make this flaky.
             val expectedLines = listOf(
                 TranslationManager.stringsFor(language).customAmountLine1,
                 TranslationManager.stringsFor(language).customAmountLine2
