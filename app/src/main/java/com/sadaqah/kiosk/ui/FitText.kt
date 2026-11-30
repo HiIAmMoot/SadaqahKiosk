@@ -1,0 +1,100 @@
+package com.sadaqah.kiosk.ui
+
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.sp
+
+/**
+ * @notice Finds the largest stepped size accepted by [fits].
+ * @dev Returns [minSp] when no stepped size down from [maxSp] fits.
+ */
+fun largestFittingSize(
+    maxSp: Float,
+    minSp: Float,
+    stepSp: Float,
+    fits: (Float) -> Boolean
+): Float {
+    var size = maxSp
+    while (size >= minSp) {
+        if (fits(size)) return size
+        size -= stepSp
+    }
+    return minSp
+}
+
+/**
+ * @notice Measures every line and returns a font size that keeps them on one line.
+ * @dev A fixed 1sp decrement avoids text wrapping while preserving the design size whenever possible.
+ */
+fun fittedFontSize(
+    lines: List<String>,
+    style: TextStyle,
+    maxWidthPx: Int,
+    measurer: TextMeasurer,
+    minSp: Float
+): TextUnit {
+    val maxSp = style.fontSize.value
+    val fittedSp = largestFittingSize(maxSp, minSp, 1f) { fontSize ->
+        val measuredStyle = style.copy(fontSize = fontSize.sp)
+        lines.all { line ->
+            measurer.measure(
+                text = AnnotatedString(line),
+                style = measuredStyle,
+                softWrap = false,
+                maxLines = 1
+            ).size.width <= maxWidthPx
+        }
+    }
+    return fittedSp.sp
+}
+
+/**
+ * @notice Displays [lines] centered, shrinking the shared font size only when a line exceeds the width.
+ * @dev Each Text fills the available width so centered alignment also works for right-to-left scripts.
+ */
+@Composable
+fun FitLines(
+    lines: List<String>,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    minSp: Float = 12f
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val fontSize = remember(lines, style, maxWidth) {
+            fittedFontSize(
+                lines = lines,
+                style = style,
+                maxWidthPx = with(density) { maxWidth.roundToPx() },
+                measurer = measurer,
+                minSp = minSp
+            )
+        }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            lines.forEach { line ->
+                Text(
+                    text = line,
+                    modifier = Modifier.fillMaxWidth(),
+                    style = style.copy(fontSize = fontSize),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}

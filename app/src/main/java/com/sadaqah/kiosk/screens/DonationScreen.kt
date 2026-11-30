@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -27,6 +28,7 @@ import com.sadaqah.kiosk.donationGridColumns
 import com.sadaqah.kiosk.rememberStrings
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
+import com.sadaqah.kiosk.ui.FitLines
 
 @Composable
 fun DonationGridScreen(
@@ -252,22 +254,13 @@ fun CustomAmountButton(
             .fillMaxWidth()
             .height(responsiveDp(123.dp))
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Text(
-                strings.customAmountLine1,
+        FitLines(
+            listOf(strings.customAmountLine1, strings.customAmountLine2),
+            TextStyle(
                 fontSize = responsiveSp(25.0),
                 fontWeight = FontWeight.Bold,
                 color = buttonBorderColor
             )
-            Text(
-                strings.customAmountLine2,
-                fontSize = responsiveSp(25.0),
-                fontWeight = FontWeight.Bold,
-                color = buttonBorderColor
-            )
-        }
+        )
     }
 }
