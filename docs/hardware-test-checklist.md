@@ -133,6 +133,8 @@ The highest-risk session. Five of these call sites sit beside the payment path a
 - [ ] **G8. A normal donation with diagnostics queued completes normally.** *(3c-ii.8)*
 - [ ] **G9. SumUp's own text stays on the tablet.** After G1, G5 and G7, run `adb logcat -d -s SumUpLogin SumUpReader SumUpPayment`: each failure has a line with its `Code:` and `SumUp message:`. Then open the matching diagnostic rows: `detail` holds only `code`, `cause` and, for an app-closed page, `closed_by`, never a `message`. A row with cause `unknown` can now be explained from the logcat line with the same code and time.
 
+- [ ] **G10. Reboot a logged-in kiosk with the router off: the offline screen appears; turn the router on and it logs in by itself and shows the donation grid. Log out on purpose, cause an outage, and confirm it stays on the login screen after the router returns. On the login screen, briefly interrupt wifi; expect no “Login failed” toast and at most one SumUp login window. Check `adb logcat -s NetworkRecovery SumUpLogin`.**
+
 ---
 
 ## Session H — queue and backoff at scale
