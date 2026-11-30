@@ -74,7 +74,7 @@ fun MaintenanceScreen(
             color = Color(settings.buttonBorderColor),
             fontSize = responsiveSp(40.0),
             textAlign = TextAlign.Center,
-            onTextLayout = { onPleaseWaitTextLayout?.invoke(it) },
+            onTextLayout = onPleaseWaitTextLayout ?: {},
         )
         
         Spacer(modifier = Modifier.height(responsiveDp(60.dp)))

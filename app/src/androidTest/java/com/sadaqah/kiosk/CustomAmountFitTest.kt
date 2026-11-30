@@ -142,10 +142,12 @@ class CustomAmountFitTest {
         TranslationManager.setLanguage(Language.ARABIC)
         var layout: TextLayoutResult? = null
         composeRule.setContent {
-            MaintenanceScreen(
-                settings = Settings(useArabicThankYou = false),
-                onPleaseWaitTextLayout = { layout = it }
-            )
+            SadaqahKioskTheme {
+                MaintenanceScreen(
+                    settings = Settings(useArabicThankYou = false),
+                    onPleaseWaitTextLayout = { layout = it }
+                )
+            }
         }
         composeRule.waitForIdle()
         assertEquals(1, layout?.lineCount)

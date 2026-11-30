@@ -116,7 +116,7 @@ class TranslationsTest {
         assertFalse("tr disclosureSendsHealth old fragment", tr.disclosureSendsHealth.contains("bu kioskun kendi sağlığıyla ilgili olaylar"))
 
         val ar = TranslationManager.stringsFor(Language.ARABIC)
-        assertEquals("ar pleaseWait", "يرجى الانتظار…", ar.pleaseWait)
+        assertEquals("ar pleaseWait", "يرجى الانتظار...", ar.pleaseWait)
         assertEquals("ar paymentSuccessful", "تم الدفع بنجاح", ar.paymentSuccessful)
         assertEquals("ar paymentFailed", "تعذر الدفع", ar.paymentFailed)
         assertEquals("ar notLoggedIn", "لم يتم تسجيل الدخول إلى SumUp", ar.notLoggedIn)

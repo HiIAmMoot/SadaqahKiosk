@@ -17,6 +17,7 @@ import com.sadaqah.kiosk.screens.DonationGridScreen
 import com.sadaqah.kiosk.screens.MaintenanceScreen
 import com.sadaqah.kiosk.screens.NoInternetScreen
 import com.sadaqah.kiosk.screens.ThankYouScreen
+import com.sadaqah.kiosk.ui.theme.SadaqahKioskTheme
 import org.junit.After
 import org.junit.Rule
 import org.junit.Test
@@ -31,6 +32,7 @@ import java.io.File
  *   gradlew :app:installDebug :app:installDebugAndroidTest
  *   adb shell am instrument -w -e class com.sadaqah.kiosk.DonorScreenShots com.sadaqah.kiosk.test/androidx.test.runner.AndroidJUnitRunner
  *   adb pull /sdcard/Android/data/com.sadaqah.kiosk/files/donor-shots
+ * Screens are rendered in SadaqahKioskTheme so bundled Inter/Noto Naskh fonts and label styles match the kiosk.
  * Do not run this on a field kiosk: it installs a debug build over the kiosk app. Don't use connectedDebugAndroidTest either: it uninstalls the app afterwards, and that deletes the shots.
  */
 @RunWith(AndroidJUnit4::class)
@@ -62,7 +64,9 @@ class DonorScreenShots {
         ).apply { mkdirs() }
 
         var current by mutableStateOf(screens.first().second)
-        rule.setContent { current() }
+        rule.setContent {
+            SadaqahKioskTheme { current() }
+        }
 
         Language.entries.forEach { language ->
             screens.forEach { (name, content) ->
