@@ -82,10 +82,10 @@ interface Strings {
 
     // Custom Amount Screen
     val enterAmount: String
-    val minMaxAmount: String
+    fun minMaxAmount(symbol: String): String
     val pay: String
-    val minimumDonation: String
-    val maximumDonation: String
+    fun minimumDonation(symbol: String): String
+    fun maximumDonation(symbol: String): String
     val enterValidAmount: String
 
     // Thank You Screen
@@ -383,10 +383,10 @@ object DutchStrings : Strings {
     override val customAmountLine2 = "BEDRAG"
 
     override val enterAmount = "Voer bedrag in"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Betalen"
-    override val minimumDonation = "Minimale donatie is €1"
-    override val maximumDonation = "Maximale donatie is €5000"
+    override fun minimumDonation(symbol: String) = "Minimale donatie is ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Maximale donatie is ${symbol}5000"
     override val enterValidAmount = "Voer een geldig bedrag in"
 
     override val thankYou = "بارك الله\nفيك"
@@ -672,10 +672,10 @@ object EnglishStrings : Strings {
     override val customAmountLine2 = "AMOUNT"
 
     override val enterAmount = "Enter amount"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Pay"
-    override val minimumDonation = "Minimum donation is €1"
-    override val maximumDonation = "Maximum donation is €5000"
+    override fun minimumDonation(symbol: String) = "Minimum donation is ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Maximum donation is ${symbol}5000"
     override val enterValidAmount = "Enter a valid amount"
 
     override val thankYou = "بارك الله\nفيك"
@@ -875,10 +875,10 @@ object GermanStrings : Strings {
     override val customAmountLine2 = "BETRAG"
 
     override val enterAmount = "Betrag eingeben"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Bezahlen"
-    override val minimumDonation = "Mindestspende: €1"
-    override val maximumDonation = "Höchstspende: €5000"
+    override fun minimumDonation(symbol: String) = "Mindestspende: ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Höchstspende: ${symbol}5000"
     override val enterValidAmount = "Gültigen Betrag eingeben"
 
     override val thankYou = "بارك الله\nفيك"
@@ -1164,10 +1164,10 @@ object FrenchStrings : Strings {
     override val customAmountLine2 = "MONTANT"
 
     override val enterAmount = "Entrer le montant"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Payer"
-    override val minimumDonation = "Don minimum €1"
-    override val maximumDonation = "Don maximum €5000"
+    override fun minimumDonation(symbol: String) = "Don minimum ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Don maximum ${symbol}5000"
     override val enterValidAmount = "Entrer un montant valide"
 
     override val thankYou = "بارك الله\nفيك"
@@ -1453,10 +1453,10 @@ object SpanishStrings : Strings {
     override val customAmountLine2 = "IMPORTE"
 
     override val enterAmount = "Ingresa el importe"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Pagar"
-    override val minimumDonation = "Donación mínima €1"
-    override val maximumDonation = "Donación máxima €5000"
+    override fun minimumDonation(symbol: String) = "Donación mínima ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Donación máxima ${symbol}5000"
     override val enterValidAmount = "Ingresa un importe válido"
 
     override val thankYou = "بارك الله\nفيك"
@@ -1742,10 +1742,10 @@ object ItalianStrings : Strings {
     override val customAmountLine2 = "IMPORTO"
 
     override val enterAmount = "Inserisci importo"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Paga"
-    override val minimumDonation = "Donazione minima €1"
-    override val maximumDonation = "Donazione massima €5000"
+    override fun minimumDonation(symbol: String) = "Donazione minima ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Donazione massima ${symbol}5000"
     override val enterValidAmount = "Inserisci un importo valido"
 
     override val thankYou = "بارك الله\nفيك"
@@ -2031,10 +2031,10 @@ object TurkishStrings : Strings {
     override val customAmountLine2 = "TUTAR"
 
     override val enterAmount = "Tutar girin"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "Öde"
-    override val minimumDonation = "Minimum bağış €1"
-    override val maximumDonation = "Maksimum bağış €5000"
+    override fun minimumDonation(symbol: String) = "Minimum bağış ${symbol}1"
+    override fun maximumDonation(symbol: String) = "Maksimum bağış ${symbol}5000"
     override val enterValidAmount = "Geçerli tutar girin"
 
     override val thankYou = "بارك الله\nفيك"
@@ -2320,10 +2320,10 @@ object ArabicStrings : Strings {
     override val customAmountLine2 = "آخر"
 
     override val enterAmount = "أدخل المبلغ"
-    override val minMaxAmount = "(€1 - €5000)"
+    override fun minMaxAmount(symbol: String) = "(${symbol}1 - ${symbol}5000)"
     override val pay = "ادفع"
-    override val minimumDonation = "الحد الأدنى للتبرع €1"
-    override val maximumDonation = "الحد الأقصى للتبرع €5000"
+    override fun minimumDonation(symbol: String) = "الحد الأدنى للتبرع ${symbol}1"
+    override fun maximumDonation(symbol: String) = "الحد الأقصى للتبرع ${symbol}5000"
     override val enterValidAmount = "أدخل مبلغاً صحيحاً"
 
     override val thankYou = "بارك الله\nفيك"

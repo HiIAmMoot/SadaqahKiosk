@@ -47,23 +47,56 @@ class TranslationsTest {
     }
 
     @Test
+    fun `min and max texts use the given currency symbol`() {
+        Language.entries.forEach { lang ->
+            val s = TranslationManager.stringsFor(lang)
+            assertTrue("${lang.code} minMaxAmount uses symbol", s.minMaxAmount("$").contains("$1"))
+            assertTrue("${lang.code} minimumDonation uses symbol", s.minimumDonation("$").contains("$1"))
+            assertTrue("${lang.code} maximumDonation uses symbol", s.maximumDonation("$").contains("$5000"))
+            assertFalse("${lang.code} minMaxAmount has no euro", s.minMaxAmount("$").contains("€"))
+            assertFalse("${lang.code} minimumDonation has no euro", s.minimumDonation("$").contains("€"))
+            assertFalse("${lang.code} maximumDonation has no euro", s.maximumDonation("$").contains("€"))
+        }
+
+        assertEquals("nl minimumDonation", "Minimale donatie is €1", DutchStrings.minimumDonation("€"))
+        assertEquals("de minimumDonation", "Mindestspende: €1", GermanStrings.minimumDonation("€"))
+
+        val euroTexts = mapOf(
+            Language.DUTCH to Triple("(€1 - €5000)", "Minimale donatie is €1", "Maximale donatie is €5000"),
+            Language.ENGLISH to Triple("(€1 - €5000)", "Minimum donation is €1", "Maximum donation is €5000"),
+            Language.GERMAN to Triple("(€1 - €5000)", "Mindestspende: €1", "Höchstspende: €5000"),
+            Language.FRENCH to Triple("(€1 - €5000)", "Don minimum €1", "Don maximum €5000"),
+            Language.SPANISH to Triple("(€1 - €5000)", "Donación mínima €1", "Donación máxima €5000"),
+            Language.ITALIAN to Triple("(€1 - €5000)", "Donazione minima €1", "Donazione massima €5000"),
+            Language.TURKISH to Triple("(€1 - €5000)", "Minimum bağış €1", "Maksimum bağış €5000"),
+            Language.ARABIC to Triple("(€1 - €5000)", "الحد الأدنى للتبرع €1", "الحد الأقصى للتبرع €5000"),
+        )
+        euroTexts.forEach { (lang, expected) ->
+            val s = TranslationManager.stringsFor(lang)
+            assertEquals("${lang.code} minMaxAmount EUR", expected.first, s.minMaxAmount("€"))
+            assertEquals("${lang.code} minimumDonation EUR", expected.second, s.minimumDonation("€"))
+            assertEquals("${lang.code} maximumDonation EUR", expected.third, s.maximumDonation("€"))
+        }
+    }
+
+    @Test
     fun `approved review wording`() {
         val de = TranslationManager.stringsFor(Language.GERMAN)
-        assertEquals("de minimumDonation", "Mindestspende: €1", de.minimumDonation)
-        assertEquals("de maximumDonation", "Höchstspende: €5000", de.maximumDonation)
+        assertEquals("de minimumDonation", "Mindestspende: €1", de.minimumDonation("€"))
+        assertEquals("de maximumDonation", "Höchstspende: €5000", de.maximumDonation("€"))
         assertEquals("de cardReaderTimeout", "Kartenleser reagiert nicht. Prüfen, ob er eingeschaltet und in der Nähe ist.", de.cardReaderTimeout)
         assertEquals("de browseForJsonFile", "📁 JSON-Datei auswählen", de.browseForJsonFile)
         assertEquals("de validJson", "Gültiges JSON", de.validJson)
         assertEquals("de thankYouDuration", "Dankesbildschirm", de.thankYouDuration)
         assertEquals("de bandDonorExperience", "Spendererlebnis", de.bandDonorExperience)
-        assertTrue(de.disclosureOffBody.contains("abgesehen von einer lokalen Notiz zu einem Fehler oder Rollback, der einen Neustart des Kiosks erforderlich macht"))
-        assertFalse(de.disclosureOffBody.contains("abgesehen von einem lokalen Hinweis auf einen Fehler oder ein Rollback, der schwerwiegend genug ist, um ihn neu zu starten"))
+        assertTrue("de disclosureOffBody new fragment", de.disclosureOffBody.contains("abgesehen von einer lokalen Notiz zu einem Fehler oder Rollback, der einen Neustart des Kiosks erforderlich macht"))
+        assertFalse("de disclosureOffBody old fragment", de.disclosureOffBody.contains("abgesehen von einem lokalen Hinweis auf einen Fehler oder ein Rollback, der schwerwiegend genug ist, um ihn neu zu starten"))
 
         val fr = TranslationManager.stringsFor(Language.FRENCH)
         assertEquals("fr paymentFailed", "Échec du paiement", fr.paymentFailed)
         assertEquals("fr cardReaderTimeout", "Délai dépassé. Vérifiez que le lecteur est allumé et à proximité.", fr.cardReaderTimeout)
-        assertTrue(fr.disclosureOffBody.contains("d'un retour à une version antérieure"))
-        assertFalse(fr.disclosureOffBody.contains("d'un rollback"))
+        assertTrue("fr disclosureOffBody new fragment", fr.disclosureOffBody.contains("d'un retour à une version antérieure"))
+        assertFalse("fr disclosureOffBody old fragment", fr.disclosureOffBody.contains("d'un rollback"))
 
         val es = TranslationManager.stringsFor(Language.SPANISH)
         assertEquals("es pleaseWait", "Espera, por favor...", es.pleaseWait)
@@ -71,18 +104,19 @@ class TranslationsTest {
 
         val it = TranslationManager.stringsFor(Language.ITALIAN)
         assertEquals("it cardReaderTimeout", "Il lettore non risponde. Verifica che sia acceso e vicino.", it.cardReaderTimeout)
-        assertTrue(it.disclosureOffBody.contains("di un ripristino di una versione precedente"))
-        assertFalse(it.disclosureOffBody.contains("di un rollback"))
+        assertTrue("it disclosureOffBody new fragment", it.disclosureOffBody.contains("di un ripristino di una versione precedente"))
+        assertFalse("it disclosureOffBody old fragment", it.disclosureOffBody.contains("di un rollback"))
 
         val tr = TranslationManager.stringsFor(Language.TURKISH)
         assertEquals("tr chooseAmount", "TUTAR SEÇİN", tr.chooseAmount)
         assertEquals("tr enterAmount", "Tutar girin", tr.enterAmount)
         assertEquals("tr enterValidAmount", "Geçerli tutar girin", tr.enterValidAmount)
         assertEquals("tr resetAveragesConfirm", "Ölçüm dönemi şu andan itibaren yeniden başlatılsın mı? Bağışlar geçmişte kalır; yalnızca ortalamalar sıfırlanır.", tr.resetAveragesConfirm)
-        assertTrue(tr.disclosureSendsHealth.contains("bu kioskun çalışma durumuyla ilgili olaylar"))
-        assertFalse(tr.disclosureSendsHealth.contains("bu kioskun kendi sağlığıyla ilgili olaylar"))
+        assertTrue("tr disclosureSendsHealth new fragment", tr.disclosureSendsHealth.contains("bu kioskun çalışma durumuyla ilgili olaylar"))
+        assertFalse("tr disclosureSendsHealth old fragment", tr.disclosureSendsHealth.contains("bu kioskun kendi sağlığıyla ilgili olaylar"))
 
         val ar = TranslationManager.stringsFor(Language.ARABIC)
+        assertEquals("ar pleaseWait", "يرجى الانتظار...", ar.pleaseWait)
         assertEquals("ar paymentSuccessful", "تم الدفع بنجاح", ar.paymentSuccessful)
         assertEquals("ar paymentFailed", "تعذر الدفع", ar.paymentFailed)
         assertEquals("ar notLoggedIn", "لم يتم تسجيل الدخول إلى SumUp", ar.notLoggedIn)
@@ -92,8 +126,8 @@ class TranslationsTest {
         assertEquals("ar unpinApp", "إلغاء تثبيت التطبيق على الشاشة", ar.unpinApp)
         assertEquals("ar resetAveragesConfirm", "هل تريد بدء فترة القياس من الآن؟ تبقى التبرعات في السجل؛ تُصفّر المتوسطات فقط.", ar.resetAveragesConfirm)
         assertEquals("ar analyticsBackingOff", "انتظار قبل إعادة المحاولة", ar.analyticsBackingOff)
-        assertTrue(ar.disclosureOffBody.contains("عطل أو رجوع إلى إصدار سابق خطير"))
-        assertFalse(ar.disclosureOffBody.contains("عطل أو تراجع خطير"))
+        assertTrue("ar disclosureOffBody new fragment", ar.disclosureOffBody.contains("عطل أو رجوع إلى إصدار سابق خطير"))
+        assertFalse("ar disclosureOffBody old fragment", ar.disclosureOffBody.contains("عطل أو تراجع خطير"))
     }
 
     /**

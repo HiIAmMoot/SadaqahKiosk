@@ -83,7 +83,7 @@ fun CustomAmountNumpadScreen(
             )
 
             Text(
-                text = strings.minMaxAmount,
+                text = strings.minMaxAmount(currencySymbol),
                 color = Color(settings.buttonBorderColor).copy(alpha = 0.7f),
                 fontSize = responsiveSp(24.0),
                 textAlign = TextAlign.Center
