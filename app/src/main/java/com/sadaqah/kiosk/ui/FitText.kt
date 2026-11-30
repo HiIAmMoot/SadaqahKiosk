@@ -71,6 +71,10 @@ fun fittedFontSize(
  * @notice Displays [lines] centered, shrinking the shared font size only when a line exceeds the width.
  * @dev Each Text fills the available width so centered alignment also works for right-to-left scripts.
  */
+/**
+ * @notice Displays [lines] centered, shrinking the shared font size only when a line exceeds width.
+ * @dev A line wider than the box at [minSp] is clipped.
+ */
 @Composable
 fun FitLines(
     lines: List<String>,
@@ -84,7 +88,7 @@ fun FitLines(
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
         val drawStyle = LocalTextStyle.current.merge(style)
-        val fontSize = remember(lines, drawStyle, maxWidth, density) {
+        val fontSize = remember(lines, drawStyle, maxWidth, density, minSp) {
             fittedFontSize(
                 lines = lines,
                 style = drawStyle,
@@ -110,7 +114,10 @@ fun FitLines(
     }
 }
 
-/** Displays text centered, shrinking only enough to keep every word intact on a line. */
+/**
+ * @notice Displays text centered, shrinking only enough to keep every word intact on a line.
+ * @dev A single word still wider than the box at [minSp] is broken by the line breaker.
+ */
 @Composable
 fun FitWordsText(
     text: String,

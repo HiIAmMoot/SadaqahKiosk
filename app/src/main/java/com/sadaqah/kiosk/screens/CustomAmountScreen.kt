@@ -40,11 +40,7 @@ fun CustomAmountNumpadScreen(
     onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val strings = rememberStrings()
-    val currencySymbol = when (settings.currency) {
-        "USD" -> "$"
-        "GBP" -> "£"
-        else -> "€"
-    }
+    val currencySymbol = getCurrencySymbol(settings.currency)
 
     Box(
         modifier = Modifier

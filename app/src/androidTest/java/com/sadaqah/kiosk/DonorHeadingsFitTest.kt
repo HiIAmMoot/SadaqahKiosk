@@ -71,6 +71,7 @@ class DonorHeadingsFitTest {
                 }
             ).forEach { (name, content) ->
                 layouts.remove(name)
+                if (name == "maintenance") layouts.remove("pleaseWait")
                 heading.value = content
                 composeRule.waitForIdle()
                 val result = requireNotNull(layouts[name]) { "${language.code} $name layout not reported" }

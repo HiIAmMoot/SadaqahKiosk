@@ -175,9 +175,28 @@ device check D5, 2026-09-16.
 
 ---
 
+## Fitted headings can overlap when they wrap
+
+**What.** `MaintenanceScreen` title and `pleaseWait`, and `CustomAmountScreen`
+`enterAmount`, inherit `bodyLarge`'s 24sp line height while fitting font sizes
+from 40–80sp. They fit on one line at 800dp today, but at system font scale
+above 1 or with a longer translation, `FitWordsText` wraps between words and
+the lines can overlap.
+
+**Why it is left.** The current branch addresses the translated headings' width
+fit without changing their line-height behavior; that separate layout change
+needs its own review.
+
+**Fix.** Set an explicit line height around 1.1 times the font size for those
+three styles, then run a screenshot pass at font scale 1.3.
+
+---
+
 ## The translations are machine-produced
 
-**What.** All eight languages were produced without a native reader. Phase 4's
+**What.** All eight languages were produced without a native reader. A second
+machine review was applied on 2026-11-30 (DE, FR, ES, IT, TR, AR), but this is
+still not a native read. Phase 4's
 review caught the Dutch using "gezondheidsgegevens", the GDPR term for
 *medical* data, in a sentence about kiosk health, and the Arabic saying "the
 next kiosk's startup" instead of "its next startup". Both were fixed; neither
