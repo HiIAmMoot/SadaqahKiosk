@@ -39,8 +39,7 @@ class NetworkRecoveryManager(
     val longDowntimeThresholdMs: Long get() = settings.longDowntimeThresholdSec * 1000L
 
     /** Called when the device truly loses internet. Returns the action the caller should take.
-     *  Tracking a pre-login outage lets restoration return the kiosk to login without masking
-     *  an outage that began before the startup login completed. */
+     *  A loss before login is tracked so restoration can return the kiosk to the login screen. */
     fun onNetworkLost(isLoggedIn: Boolean, testMode: Boolean): NetworkLostAction {
         if (testMode) return NetworkLostAction.Ignore
         networkLostTimestamp = clock()
@@ -52,7 +51,9 @@ class NetworkRecoveryManager(
     }
 
     /** Called when internet is restored. Returns the action the caller should take.
-     *  A pre-login outage returns to login because network recovery alone cannot complete startup. */
+     *  When an outage is tracked, restoration clears it regardless of the returned
+     *  action. A pre-login outage returns to login because network recovery alone
+     *  cannot complete startup. */
     fun onNetworkRestored(isLoggedIn: Boolean, retryLogin: Boolean = false): NetworkRestoredAction {
         if (networkLostTimestamp == 0L) return NetworkRestoredAction.Ignore
         if (!isLoggedIn) {

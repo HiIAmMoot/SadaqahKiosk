@@ -289,6 +289,7 @@ class MainActivity : FragmentActivity() {
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
+    private var autoLoginPending = false
     var isPinned by mutableStateOf(false)
     var isBluetoothEnabled by mutableStateOf(false)
     var isCardReaderConnected by mutableStateOf(false)
@@ -435,6 +436,7 @@ class MainActivity : FragmentActivity() {
                 affiliateKey = storedKey
                 CrashContext.affiliateKey = affiliateKey
                 loginAfterFirstFrame = true
+                autoLoginPending = true
             }
         }
 
@@ -638,6 +640,7 @@ class MainActivity : FragmentActivity() {
         startConnectivityPolling()
         startTelemetryFlushTicker()
         if (!isNetworkAvailable) {
+            handleNetworkLost()
             startWifiCyclingWhileOffline()
             startSavedNetworkFallback()
         }
@@ -932,6 +935,7 @@ class MainActivity : FragmentActivity() {
                     Toast.makeText(this, strings.logInSuccessful, Toast.LENGTH_SHORT).show()
                     prefs.edit() { putString("affiliate_key", affiliateKey) }
                     isLoggedIn = true
+                    autoLoginPending = false
                     // Not clearCounters(): a successful login only proves the
                     // SumUp session came back, not that the fault is gone — a
                     // flaky reader routinely lets login through and then fails
@@ -1932,25 +1936,23 @@ class MainActivity : FragmentActivity() {
     fun handleNetworkLost() {
         when (networkRecoveryManager.onNetworkLost(isLoggedIn, settings.testMode)) {
             NetworkLostAction.Ignore -> return
-            NetworkLostAction.ShowOfflineBeforeLogin -> { // Pre-login handling is wired separately; until then this behaves as before.
-                return
-            }
-            NetworkLostAction.ShowMaintenanceAndDismissSumUp -> {
-                maintenanceReason = MaintenanceReason.NetworkOutage
-                Log.d("NetworkRecovery", "Network lost — showing offline screen, dismissing SumUp activities")
-                networkDismissJob?.cancel()
-                networkDismissJob = lifecycleScope.launch {
-                    repeat(6) { // Try for ~30 seconds
-                        // isLoggedIn is already true here (onNetworkLost's own gate), so the
-                        // only login that can still be outstanding is a silent reinit — the
-                        // interactive flow only runs pre-login. The watchdog job is that
-                        // reinit's own outstanding-marker; re-checked each pass since the
-                        // first finishActivity may need a few passes to land.
-                        if (silentLoginWatchdogJob?.isActive == true) syntheticCloseLogin = "teardown"
-                        finishActivity(1)
-                        delay(5000L)
-                    }
-                }
+            NetworkLostAction.ShowOfflineBeforeLogin,
+            NetworkLostAction.ShowMaintenanceAndDismissSumUp -> showOfflineAndDismissSumUp()
+        }
+    }
+
+    private fun showOfflineAndDismissSumUp() {
+        maintenanceReason = MaintenanceReason.NetworkOutage
+        Log.d("NetworkRecovery", "Network lost — showing offline screen, dismissing SumUp activities")
+        networkDismissJob?.cancel()
+        networkDismissJob = lifecycleScope.launch {
+            repeat(6) { // Try for ~30 seconds
+                // Close SumUp in either state: an interactive login can be open
+                // pre-login, while the silent watchdog identifies an outstanding
+                // reinit only after login. onActivityResult suppresses offline results.
+                if (silentLoginWatchdogJob?.isActive == true) syntheticCloseLogin = "teardown"
+                finishActivity(1)
+                delay(5000L)
             }
         }
     }
@@ -1958,15 +1960,21 @@ class MainActivity : FragmentActivity() {
     fun handleNetworkRestored() {
         networkDismissJob?.cancel()
         val wasTracking = networkRecoveryManager.isTrackingOutage
-        when (networkRecoveryManager.onNetworkRestored(isLoggedIn)) {
+        when (val action = networkRecoveryManager.onNetworkRestored(isLoggedIn, retryLogin = autoLoginPending)) {
             NetworkRestoredAction.Ignore -> {
                 if (wasTracking && maintenanceReason == MaintenanceReason.NetworkOutage) {
                     maintenanceReason = null
                 }
             }
-            is NetworkRestoredAction.ReturnToLogin -> { // Pre-login handling is wired separately; until then this behaves as before.
-                if (wasTracking && maintenanceReason == MaintenanceReason.NetworkOutage) {
+            is NetworkRestoredAction.ReturnToLogin -> {
+                if (maintenanceReason == MaintenanceReason.NetworkOutage) {
                     maintenanceReason = null
+                }
+                if (action.retryLogin && !isLoggedIn && silentLoginWatchdogJob?.isActive != true) {
+                    lifecycleScope.launch {
+                        delay(2000L)
+                        authenticate(affiliateKey)
+                    }
                 }
             }
             NetworkRestoredAction.ResumeNormally -> {
@@ -3293,6 +3301,7 @@ class MainActivity : FragmentActivity() {
         // attempt will still prompt for SumUp credentials.
         SumUpAPI.logout()
         isLoggedIn = false
+        autoLoginPending = false
         isCardReaderConnected = false
         firstLogIn = true
         isEditingSettings = false
