@@ -4,11 +4,13 @@ import com.sadaqah.kiosk.model.Settings
 
 sealed class NetworkLostAction {
     data object Ignore : NetworkLostAction()
+    data object ShowOfflineBeforeLogin : NetworkLostAction()
     data object ShowMaintenanceAndDismissSumUp : NetworkLostAction()
 }
 
 sealed class NetworkRestoredAction {
     data object Ignore : NetworkRestoredAction()
+    data class ReturnToLogin(val retryLogin: Boolean) : NetworkRestoredAction()
     data object ResumeNormally : NetworkRestoredAction()
     data object AutoReinit : NetworkRestoredAction()
 }
@@ -36,20 +38,26 @@ class NetworkRecoveryManager(
      *  unlike reading the field from a live Settings elsewhere. */
     val longDowntimeThresholdMs: Long get() = settings.longDowntimeThresholdSec * 1000L
 
-    /** Called when the device truly loses internet. Returns the action the caller should take. */
+    /** Called when the device truly loses internet. Returns the action the caller should take.
+     *  Tracking a pre-login outage lets restoration return the kiosk to login without masking
+     *  an outage that began before the startup login completed. */
     fun onNetworkLost(isLoggedIn: Boolean, testMode: Boolean): NetworkLostAction {
-        if (!isLoggedIn || testMode) return NetworkLostAction.Ignore
+        if (testMode) return NetworkLostAction.Ignore
         networkLostTimestamp = clock()
-        return NetworkLostAction.ShowMaintenanceAndDismissSumUp
+        return if (isLoggedIn) {
+            NetworkLostAction.ShowMaintenanceAndDismissSumUp
+        } else {
+            NetworkLostAction.ShowOfflineBeforeLogin
+        }
     }
 
     /** Called when internet is restored. Returns the action the caller should take.
-     *  Clears internal outage tracking regardless of the result. */
-    fun onNetworkRestored(isLoggedIn: Boolean): NetworkRestoredAction {
+     *  A pre-login outage returns to login because network recovery alone cannot complete startup. */
+    fun onNetworkRestored(isLoggedIn: Boolean, retryLogin: Boolean = false): NetworkRestoredAction {
         if (networkLostTimestamp == 0L) return NetworkRestoredAction.Ignore
         if (!isLoggedIn) {
             networkLostTimestamp = 0L
-            return NetworkRestoredAction.Ignore
+            return NetworkRestoredAction.ReturnToLogin(retryLogin)
         }
 
         val downtime = clock() - networkLostTimestamp

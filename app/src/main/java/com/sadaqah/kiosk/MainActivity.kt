@@ -1932,6 +1932,9 @@ class MainActivity : FragmentActivity() {
     fun handleNetworkLost() {
         when (networkRecoveryManager.onNetworkLost(isLoggedIn, settings.testMode)) {
             NetworkLostAction.Ignore -> return
+            NetworkLostAction.ShowOfflineBeforeLogin -> { // Pre-login handling is wired separately; until then this behaves as before.
+                return
+            }
             NetworkLostAction.ShowMaintenanceAndDismissSumUp -> {
                 maintenanceReason = MaintenanceReason.NetworkOutage
                 Log.d("NetworkRecovery", "Network lost — showing offline screen, dismissing SumUp activities")
@@ -1957,6 +1960,11 @@ class MainActivity : FragmentActivity() {
         val wasTracking = networkRecoveryManager.isTrackingOutage
         when (networkRecoveryManager.onNetworkRestored(isLoggedIn)) {
             NetworkRestoredAction.Ignore -> {
+                if (wasTracking && maintenanceReason == MaintenanceReason.NetworkOutage) {
+                    maintenanceReason = null
+                }
+            }
+            is NetworkRestoredAction.ReturnToLogin -> { // Pre-login handling is wired separately; until then this behaves as before.
                 if (wasTracking && maintenanceReason == MaintenanceReason.NetworkOutage) {
                     maintenanceReason = null
                 }
