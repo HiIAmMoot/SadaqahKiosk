@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -29,11 +31,14 @@ import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.rememberStrings
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
+import com.sadaqah.kiosk.ui.FitWordsText
 
 @Composable
 fun NoInternetScreen(
     settings: Settings,
-    onOpenSettings: () -> Unit
+    onOpenSettings: () -> Unit,
+    // Device tests use this callback to verify the real heading's line breaks.
+    onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val strings = rememberStrings()
     val accent = Color(settings.buttonBorderColor)
@@ -68,13 +73,16 @@ fun NoInternetScreen(
 
             Spacer(modifier = Modifier.height(responsiveDp(40.dp)))
 
-            Text(
+            FitWordsText(
                 text = strings.noInternetConnection.uppercase(),
-                color = accent,
-                fontSize = responsiveSp(64.0),
-                lineHeight = responsiveSp(72.0),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
+                style = TextStyle(
+                    color = accent,
+                    fontSize = responsiveSp(64.0),
+                    lineHeight = responsiveSp(72.0),
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                ),
+                onTextLayout = onHeadingTextLayout
             )
 
             Spacer(modifier = Modifier.height(responsiveDp(60.dp)))

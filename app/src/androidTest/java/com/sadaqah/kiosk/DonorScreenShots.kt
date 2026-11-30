@@ -53,7 +53,7 @@ class DonorScreenShots {
         "custom" to { CustomAmountNumpadScreen("25", {}, {}, {}, settings) },
         "thanks" to { ThankYouScreen(settings) },
         "maintenance" to { MaintenanceScreen(settings) },
-        "nointernet" to { NoInternetScreen(settings) {} },
+        "nointernet" to { NoInternetScreen(settings, onOpenSettings = {}) },
     )
 
     @Test

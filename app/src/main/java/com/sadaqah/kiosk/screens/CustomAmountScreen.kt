@@ -16,15 +16,18 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.rememberStrings
+import com.sadaqah.kiosk.components.NumpadButton
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
-import com.sadaqah.kiosk.components.NumpadButton
+import com.sadaqah.kiosk.ui.FitWordsText
 
 @Composable
 fun CustomAmountNumpadScreen(
@@ -32,7 +35,9 @@ fun CustomAmountNumpadScreen(
     onAmountChange: (String) -> Unit,
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
-    settings: Settings
+    settings: Settings,
+    // Device tests use this callback to verify the real heading's line breaks.
+    onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val strings = rememberStrings()
     val currencySymbol = when (settings.currency) {
@@ -64,12 +69,15 @@ fun CustomAmountNumpadScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            Text(
+            FitWordsText(
                 text = strings.enterAmount,
-                color = Color(settings.buttonBorderColor),
-                fontSize = responsiveSp(60.0),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
+                style = TextStyle(
+                    color = Color(settings.buttonBorderColor),
+                    fontSize = responsiveSp(60.0),
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                ),
+                onTextLayout = onHeadingTextLayout
             )
 
             Spacer(modifier = Modifier.height(responsiveDp(32.dp)))

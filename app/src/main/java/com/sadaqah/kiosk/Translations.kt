@@ -958,7 +958,7 @@ object GermanStrings : Strings {
     override val cardReaderNotFound = "Kartenleser nicht gefunden. Bitte prüfen ob Leser gekoppelt ist."
     override val noConnection = "Keine Verbindung zum Kartenleser"
     override val transactionDeclined = "Transaktion abgelehnt"
-    override val noInternetConnection = "Keine Internetverbindung"
+    override val noInternetConnection = "Kein Internet"
     override val notLoggedIn = "Nicht bei SumUp angemeldet"
     override val locationRequired = "Standort erforderlich"
     override val affiliateKeySaved = "Affiliate Key Gespeichert"

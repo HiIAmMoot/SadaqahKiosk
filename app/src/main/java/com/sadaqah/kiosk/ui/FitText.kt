@@ -109,3 +109,45 @@ fun FitLines(
         }
     }
 }
+
+/** Displays text centered, shrinking only enough to keep every word intact on a line. */
+@Composable
+fun FitWordsText(
+    text: String,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    minSp: Float = 12f,
+    onTextLayout: ((TextLayoutResult) -> Unit)? = null
+) {
+    BoxWithConstraints(modifier = modifier) {
+        val measurer = rememberTextMeasurer()
+        val density = LocalDensity.current
+        val drawStyle = LocalTextStyle.current.merge(style)
+        val words = remember(text) { text.split(Regex("\\s+")).filter { it.isNotEmpty() } }
+        val fontSize = remember(text, drawStyle, maxWidth, density, minSp) {
+            fittedFontSize(
+                lines = words,
+                style = drawStyle,
+                maxWidthPx = with(density) { maxWidth.roundToPx() },
+                measurer = measurer,
+                minSp = minSp
+            )
+        }
+        val fontSizeRatio = fontSize.value / drawStyle.fontSize.value
+        val fittedStyle = drawStyle.copy(
+            fontSize = fontSize,
+            lineHeight = if (drawStyle.lineHeight.type == TextUnitType.Sp) {
+                drawStyle.lineHeight * fontSizeRatio
+            } else {
+                drawStyle.lineHeight
+            }
+        )
+        Text(
+            text = text,
+            modifier = Modifier.fillMaxWidth(),
+            style = fittedStyle,
+            textAlign = TextAlign.Center,
+            onTextLayout = onTextLayout ?: {}
+        )
+    }
+}

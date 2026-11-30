@@ -4,7 +4,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +21,8 @@ import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.rememberStrings
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
+import com.sadaqah.kiosk.ui.FitWordsText
+import androidx.compose.ui.text.TextStyle
 
 enum class MaintenanceReason {
     Reinitializing,
@@ -31,6 +32,9 @@ enum class MaintenanceReason {
 @Composable
 fun MaintenanceScreen(
     settings: Settings,
+    // Device tests use this callback to verify the real title's line breaks.
+    onTitleTextLayout: ((TextLayoutResult) -> Unit)? = null,
+    // Device tests use this callback to verify the please-wait line layout.
     onPleaseWaitTextLayout: ((TextLayoutResult) -> Unit)? = null
 ) {
     val strings = rememberStrings()
@@ -59,22 +63,27 @@ fun MaintenanceScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
+        FitWordsText(
             text = strings.maintenance,
-            color = Color(settings.buttonBorderColor),
-            fontSize = responsiveSp(80.0),
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
+            style = TextStyle(
+                color = Color(settings.buttonBorderColor),
+                fontSize = responsiveSp(80.0),
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            ),
+            onTextLayout = onTitleTextLayout,
         )
         
         Spacer(modifier = Modifier.height(responsiveDp(40.dp)))
         
-        Text(
+        FitWordsText(
             text = strings.pleaseWait,
-            color = Color(settings.buttonBorderColor),
-            fontSize = responsiveSp(40.0),
-            textAlign = TextAlign.Center,
-            onTextLayout = onPleaseWaitTextLayout ?: {},
+            style = TextStyle(
+                color = Color(settings.buttonBorderColor),
+                fontSize = responsiveSp(40.0),
+                textAlign = TextAlign.Center
+            ),
+            onTextLayout = onPleaseWaitTextLayout,
         )
         
         Spacer(modifier = Modifier.height(responsiveDp(60.dp)))

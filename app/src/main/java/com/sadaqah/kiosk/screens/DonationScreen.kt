@@ -16,6 +16,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -28,6 +29,7 @@ import com.sadaqah.kiosk.donationGridColumns
 import com.sadaqah.kiosk.rememberStrings
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
+import com.sadaqah.kiosk.ui.FitWordsText
 import com.sadaqah.kiosk.ui.FitLines
 
 @Composable
@@ -39,7 +41,9 @@ fun DonationGridScreen(
     onReinitSumUp: () -> Unit,
     versionLabel: String = "",
     updateAvailable: Boolean = false,
-    onUpdateBadgeTap: () -> Unit = {}
+    onUpdateBadgeTap: () -> Unit = {},
+    // Device tests use this callback to verify the real heading's line breaks.
+    onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val amounts = listOf("5", "10", "15", "20", "25", "30", "40", "50", "75", "100", "150")
     val columns = donationGridColumns()
@@ -124,14 +128,17 @@ Column(
                 .padding(horizontal = responsiveDp(24.dp), vertical = responsiveDp(32.dp)),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(
+            FitWordsText(
                 text = strings.chooseAmount,
-                color = buttonBorderColor,
-                fontSize = responsiveSp(80.0),
-                lineHeight = responsiveSp(80.0),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.padding(top = responsiveDp(180.dp), bottom = responsiveDp(20.dp))
+                style = TextStyle(
+                    color = buttonBorderColor,
+                    fontSize = responsiveSp(80.0),
+                    lineHeight = responsiveSp(80.0),
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center
+                ),
+                modifier = Modifier.padding(top = responsiveDp(180.dp), bottom = responsiveDp(20.dp)),
+                onTextLayout = onHeadingTextLayout
             )
 
             LazyVerticalGrid(

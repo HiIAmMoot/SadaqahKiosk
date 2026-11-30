@@ -27,6 +27,15 @@ private fun disclosureMembers(s: Strings): List<String> = listOf(
 class TranslationsTest {
 
     @Test
+    fun `German no-internet text is Kein Internet`() {
+        assertEquals(
+            "de noInternetConnection",
+            "Kein Internet",
+            TranslationManager.stringsFor(Language.GERMAN).noInternetConnection
+        )
+    }
+
+    @Test
     fun `custom amount wording is the short form`() {
         val expected = mapOf(
             Language.DUTCH   to Triple("ANDER BEDRAG", "ANDER", "BEDRAG"),
