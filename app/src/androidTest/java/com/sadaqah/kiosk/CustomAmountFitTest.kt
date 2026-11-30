@@ -40,6 +40,8 @@ class CustomAmountFitTest {
     fun `every language fits at the design size with themed button typography`() {
         Language.entries.forEach { language ->
             TranslationManager.setLanguage(language)
+            fittedSize.value = TextUnit.Unspecified
+            overflows.clear()
             if (language == Language.entries.first()) {
                 composeRule.setContent {
                     SadaqahKioskTheme {
@@ -56,12 +58,15 @@ class CustomAmountFitTest {
                 }
             }
             languageState.value = language
-            fittedSize.value = TextUnit.Unspecified
-            overflows.clear()
             composeRule.waitForIdle()
             assertEquals("${language.code} chosen size", 25.sp, fittedSize.value)
-            assertEquals("${language.code} line count", 2, overflows.size)
-            overflows.forEach { (line, overflow) -> assertFalse("${language.code} $line overflowed", overflow) }
+            val expectedLines = listOf(
+                TranslationManager.stringsFor(language).customAmountLine1,
+                TranslationManager.stringsFor(language).customAmountLine2
+            )
+            expectedLines.forEach { line ->
+                assertFalse("${language.code} $line overflowed", overflows.getValue(line))
+            }
         }
     }
 
