@@ -24,9 +24,16 @@ class NetworkRecoveryManagerTest {
     // ── onNetworkLost ────────────────────────────────────────────────────────
 
     @Test
-    fun networkLost_notLoggedIn_returnsIgnore() {
+    fun networkLost_notLoggedIn_showsOfflineBeforeLogin() {
         val mgr = createManager()
-        assertEquals(NetworkLostAction.Ignore, mgr.onNetworkLost(isLoggedIn = false, testMode = false))
+        assertEquals(NetworkLostAction.ShowOfflineBeforeLogin, mgr.onNetworkLost(isLoggedIn = false, testMode = false))
+        assertTrue(mgr.isTrackingOutage)
+    }
+
+    @Test
+    fun networkLost_notLoggedIn_testMode_ignored() {
+        val mgr = createManager()
+        assertEquals(NetworkLostAction.Ignore, mgr.onNetworkLost(isLoggedIn = false, testMode = true))
         assertFalse(mgr.isTrackingOutage)
     }
 
@@ -107,14 +114,38 @@ class NetworkRecoveryManagerTest {
     }
 
     @Test
-    fun networkRestored_notLoggedIn_returnsIgnoreAndClearsTracking() {
+    fun networkRestored_notLoggedIn_returnsToLogin_withRetry() {
         val mgr = createManager()
-        mgr.onNetworkLost(isLoggedIn = true, testMode = false)
+        mgr.onNetworkLost(isLoggedIn = false, testMode = false)
         assertTrue(mgr.isTrackingOutage)
-
-        // User logged out during the outage
-        assertEquals(NetworkRestoredAction.Ignore, mgr.onNetworkRestored(isLoggedIn = false))
+        now += 300_000L
+        assertEquals(NetworkRestoredAction.ReturnToLogin(retryLogin = true), mgr.onNetworkRestored(isLoggedIn = false, retryLogin = true))
         assertFalse(mgr.isTrackingOutage)
+        assertEquals(0L, mgr.lastOutageMs)
+    }
+
+    @Test
+    fun networkRestored_notLoggedIn_returnsToLogin_noRetry() {
+        val mgr = createManager()
+        mgr.onNetworkLost(isLoggedIn = false, testMode = false)
+        now += 300_000L
+        assertEquals(NetworkRestoredAction.ReturnToLogin(retryLogin = false), mgr.onNetworkRestored(isLoggedIn = false, retryLogin = false))
+        assertFalse(mgr.isTrackingOutage)
+        assertEquals(0L, mgr.lastOutageMs)
+    }
+
+    @Test
+    fun networkRestored_notLoggedIn_noOutage_ignored() {
+        val mgr = createManager()
+        assertEquals(NetworkRestoredAction.Ignore, mgr.onNetworkRestored(isLoggedIn = false, retryLogin = true))
+    }
+
+    @Test
+    fun lostBeforeLogin_restoredAfterLogin_resumesNormally() {
+        val mgr = createManager()
+        mgr.onNetworkLost(isLoggedIn = false, testMode = false)
+        now += 1_000L
+        assertEquals(NetworkRestoredAction.ResumeNormally, mgr.onNetworkRestored(isLoggedIn = true))
     }
 
     // ── isTrackingOutage state ───────────────────────────────────────────────
@@ -141,10 +172,10 @@ class NetworkRecoveryManagerTest {
     }
 
     @Test
-    fun isTrackingOutage_lostWhileNotLoggedIn_false() {
+    fun isTrackingOutage_lostWhileNotLoggedIn_true() {
         val mgr = createManager()
         mgr.onNetworkLost(isLoggedIn = false, testMode = false)
-        assertFalse(mgr.isTrackingOutage)
+        assertTrue(mgr.isTrackingOutage)
     }
 
     // ── lastOutageMs ─────────────────────────────────────────────────────────
@@ -199,7 +230,7 @@ class NetworkRecoveryManagerTest {
         assertEquals(900_000L, m.lastOutageMs)
     }
 
-    /** The spec's other ignore path: logged out during the outage. Distinct
+    /** The pre-login return path: logged out during the outage. Distinct
      *  from the "nothing tracked" case above — this one clears the lost
      *  timestamp without touching lastOutageMs, per the lifecycle table. */
     @Test
@@ -210,7 +241,7 @@ class NetworkRecoveryManagerTest {
         m.onNetworkRestored(isLoggedIn = true)
         m.onNetworkLost(isLoggedIn = true, testMode = false)
         now += 1_000L
-        assertEquals(NetworkRestoredAction.Ignore, m.onNetworkRestored(isLoggedIn = false))
+        assertEquals(NetworkRestoredAction.ReturnToLogin(retryLogin = false), m.onNetworkRestored(isLoggedIn = false))
         assertEquals(900_000L, m.lastOutageMs)
     }
 

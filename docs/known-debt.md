@@ -376,6 +376,22 @@ nowhere.
 reader state, and its own donor message ("check your bank app before trying
 again", eight languages). Both change behaviour, so they wait for a decision.
 
+## A login the SDK never opens leaves the pre-login retry blocked
+
+**What.** `loginInFlight` is set after `openLoginActivity` returns and cleared only by
+the login's activity result. If the SDK ever returned without launching its login
+(`authenticate()` already calls that case unknowable), the flag stays set for the life
+of the activity: the startup-login retry after an outage never runs again, and the next
+outage before login marks that phantom login as closed for the outage, so the next real
+login result is suppressed once and the operator has to log in again.
+
+**Why it is left.** It needs the SDK to silently not launch, which has never been seen.
+Clearing the outage label when a new login starts would trade this for a late result of
+the closed window going down the normal path.
+
+**Fix, if it is ever seen.** A launch watchdog for interactive logins like the silent
+one, or clear both flags when the activity regains focus with no login on top.
+
 ---
 
 ## Resolved
