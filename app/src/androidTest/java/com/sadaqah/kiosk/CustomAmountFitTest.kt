@@ -1,14 +1,26 @@
 package com.sadaqah.kiosk
 
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.test.junit4.createComposeRule
-import com.sadaqah.kiosk.ui.fittedFontSize
+import com.sadaqah.kiosk.ui.FitLines
+import com.sadaqah.kiosk.ui.theme.SadaqahKioskTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -17,68 +29,95 @@ class CustomAmountFitTest {
     @get:Rule
     val composeRule = createComposeRule()
 
+    // 800dp emulator width, minus DonationGridScreen's 48dp horizontal padding,
+    // LazyVerticalGrid's 80dp horizontal content padding, and two 20dp column gaps.
+    private val cellWidth = (800.dp - 48.dp - 80.dp - 40.dp) / 3
+    private val languageState = mutableStateOf(Language.DUTCH)
+    private val fittedSize = mutableStateOf(TextUnit.Unspecified)
+    private val overflows = mutableStateMapOf<String, Boolean>()
+
     @Test
-    fun `every language fits at the design size`() {
-        lateinit var sizes: Map<Language, androidx.compose.ui.unit.TextUnit>
+    fun `every language fits at the design size with themed button typography`() {
+        Language.entries.forEach { language ->
+            TranslationManager.setLanguage(language)
+            if (language == Language.entries.first()) {
+                composeRule.setContent {
+                    SadaqahKioskTheme {
+                        Button(onClick = {}, modifier = Modifier.width(cellWidth)) {
+                            val strings = TranslationManager.stringsFor(languageState.value)
+                            FitLines(
+                                lines = listOf(strings.customAmountLine1, strings.customAmountLine2),
+                                style = TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.Black),
+                                onFontSizeCalculated = { fittedSize.value = it },
+                                onLineLayout = { line, result -> overflows[line] = result.didOverflowWidth }
+                            )
+                        }
+                    }
+                }
+            }
+            languageState.value = language
+            fittedSize.value = TextUnit.Unspecified
+            overflows.clear()
+            composeRule.waitForIdle()
+            assertEquals("${language.code} chosen size", 25.sp, fittedSize.value)
+            assertEquals("${language.code} line count", 2, overflows.size)
+            overflows.forEach { (line, overflow) -> assertFalse("${language.code} $line overflowed", overflow) }
+        }
+    }
+
+    @Test
+    fun `a long word shrinks and the rendered themed line fits`() {
+        TranslationManager.setLanguage(Language.ITALIAN)
+        val fittedSize = mutableStateOf(TextUnit.Unspecified)
+        val overflows = mutableStateMapOf<String, Boolean>()
         composeRule.setContent {
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            val widthPx = with(density) { ((800.dp - 48.dp - 80.dp - 40.dp) / 3 - 48.dp).roundToPx() }
-            sizes = Language.entries.associateWith { language ->
-                val strings = TranslationManager.stringsFor(language)
-                fittedFontSize(
-                    listOf(strings.customAmountLine1, strings.customAmountLine2),
-                    TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold),
-                    widthPx,
-                    measurer,
-                    12f
-                )
+            SadaqahKioskTheme {
+                Button(onClick = {}, modifier = Modifier.width(cellWidth)) {
+                    FitLines(
+                        lines = listOf("PERSONALIZZATO", "IMPORTO"),
+                        style = TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.Black),
+                        onFontSizeCalculated = { fittedSize.value = it },
+                        onLineLayout = { line, result -> overflows[line] = result.didOverflowWidth }
+                    )
+                }
             }
         }
         composeRule.waitForIdle()
-        Language.entries.forEach { language ->
-            assertEquals("${language.code} fits at 25sp", 25.sp, sizes.getValue(language))
-        }
+        assertTrue("long word shrinks below design size", fittedSize.value < 25.sp)
+        assertEquals(2, overflows.size)
+        overflows.forEach { (line, overflow) -> assertFalse("$line overflowed", overflow) }
     }
 
     @Test
-    fun `a long word shrinks below the design size and fits`() {
-        var fitted = androidx.compose.ui.unit.TextUnit.Unspecified
-        var wordWidth = androidx.compose.ui.unit.IntSize.Zero
-        var widthPx = 0
+    fun `a line exactly at its themed width boundary keeps the design size`() {
+        var fittedSize = TextUnit.Unspecified
         composeRule.setContent {
-            val measurer = rememberTextMeasurer()
-            val density = LocalDensity.current
-            widthPx = with(density) { ((800.dp - 48.dp - 80.dp - 40.dp) / 3 - 48.dp).roundToPx() }
-            val style = TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            fitted = fittedFontSize(listOf("PERSONALIZZATO", "IMPORTO"), style, widthPx, measurer, 12f)
-            wordWidth = measurer.measure(
-                text = "PERSONALIZZATO",
-                style = style.copy(fontSize = fitted),
-                softWrap = false,
-                maxLines = 1
-            ).size
+            SadaqahKioskTheme {
+                val measurer = rememberTextMeasurer()
+                val density = LocalDensity.current
+                val style = TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold, color = Color.Black)
+                val buttonStyle = MaterialTheme.typography.labelLarge.merge(style)
+                val textWidthPx = measurer.measure(
+                    text = AnnotatedString("BEDRAG"),
+                    style = buttonStyle,
+                    softWrap = false,
+                    maxLines = 1
+                ).size.width
+                val buttonWidth = with(density) { textWidthPx.toDp() } + 48.dp
+                Button(
+                    onClick = {},
+                    modifier = Modifier.width(buttonWidth),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp)
+                ) {
+                    FitLines(
+                        lines = listOf("BEDRAG"),
+                        style = style,
+                        onFontSizeCalculated = { fittedSize = it }
+                    )
+                }
+            }
         }
         composeRule.waitForIdle()
-        assertTrue("long word shrinks below 25sp", fitted < 25.sp)
-        assertTrue("long word fits available width", wordWidth.width <= widthPx)
-    }
-
-    @Test
-    fun `a line exactly at the width boundary does not shrink`() {
-        var fitted = androidx.compose.ui.unit.TextUnit.Unspecified
-        composeRule.setContent {
-            val measurer = rememberTextMeasurer()
-            val style = TextStyle(fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            val exactWidth = measurer.measure(
-                text = "BEDRAG",
-                style = style,
-                softWrap = false,
-                maxLines = 1
-            ).size.width
-            fitted = fittedFontSize(listOf("BEDRAG"), style, exactWidth, measurer, 12f)
-        }
-        composeRule.waitForIdle()
-        assertEquals(25.sp, fitted)
+        assertEquals(25.sp, fittedSize)
     }
 }

@@ -3,17 +3,21 @@ package com.sadaqah.kiosk.ui
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnitType
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 
@@ -36,8 +40,9 @@ fun largestFittingSize(
 }
 
 /**
- * @notice Measures every line and returns a font size that keeps them on one line.
- * @dev A fixed 1sp decrement avoids text wrapping while preserving the design size whenever possible.
+ * @notice Measures every line and returns a font size that keeps them on one line when possible.
+ * @dev A fixed 1sp decrement preserves the design size when possible; the result can be [minSp] and
+ *      still clip if a line is wider than [maxWidthPx] even at that minimum.
  */
 fun fittedFontSize(
     lines: List<String>,
@@ -46,6 +51,7 @@ fun fittedFontSize(
     measurer: TextMeasurer,
     minSp: Float
 ): TextUnit {
+    require(style.fontSize.type == TextUnitType.Sp) { "style.fontSize must use sp" }
     val maxSp = style.fontSize.value
     val fittedSp = largestFittingSize(maxSp, minSp, 1f) { fontSize ->
         val measuredStyle = style.copy(fontSize = fontSize.sp)
@@ -70,29 +76,34 @@ fun FitLines(
     lines: List<String>,
     style: TextStyle,
     modifier: Modifier = Modifier,
-    minSp: Float = 12f
+    minSp: Float = 12f,
+    onFontSizeCalculated: (TextUnit) -> Unit = {},
+    onLineLayout: (String, TextLayoutResult) -> Unit = { _, _ -> }
 ) {
     BoxWithConstraints(modifier = modifier) {
         val measurer = rememberTextMeasurer()
         val density = LocalDensity.current
-        val fontSize = remember(lines, style, maxWidth) {
+        val drawStyle = LocalTextStyle.current.merge(style)
+        val fontSize = remember(lines, drawStyle, maxWidth, density) {
             fittedFontSize(
                 lines = lines,
-                style = style,
+                style = drawStyle,
                 maxWidthPx = with(density) { maxWidth.roundToPx() },
                 measurer = measurer,
                 minSp = minSp
             )
         }
+        SideEffect { onFontSizeCalculated(fontSize) }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             lines.forEach { line ->
                 Text(
                     text = line,
                     modifier = Modifier.fillMaxWidth(),
-                    style = style.copy(fontSize = fontSize),
+                    style = drawStyle.copy(fontSize = fontSize),
                     textAlign = TextAlign.Center,
                     maxLines = 1,
-                    softWrap = false
+                    softWrap = false,
+                    onTextLayout = { onLineLayout(line, it) }
                 )
             }
         }
