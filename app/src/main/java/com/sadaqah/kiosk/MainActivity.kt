@@ -1614,10 +1614,10 @@ class MainActivity : FragmentActivity() {
 
         when {
             numericAmount == null || numericAmount < 1 -> {
-                Toast.makeText(this, strings.minimumDonation, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, strings.minimumDonation(getCurrencySymbol(settings.currency)), Toast.LENGTH_SHORT).show()
             }
             numericAmount > 5000 -> {
-                Toast.makeText(this, strings.maximumDonation, Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, strings.maximumDonation(getCurrencySymbol(settings.currency)), Toast.LENGTH_SHORT).show()
             }
             else -> {
                 makePayment(amount)

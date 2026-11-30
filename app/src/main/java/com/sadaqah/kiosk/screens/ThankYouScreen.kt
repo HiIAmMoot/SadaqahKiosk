@@ -3,7 +3,6 @@ package com.sadaqah.kiosk.screens
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -12,6 +11,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -20,10 +21,13 @@ import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.rememberStrings
 import com.sadaqah.kiosk.responsiveDp
 import com.sadaqah.kiosk.responsiveSp
+import com.sadaqah.kiosk.ui.FitWordsText
 
 @Composable
 fun ThankYouScreen(
-    settings: Settings
+    settings: Settings,
+    // Device tests use this callback to verify the localized heading's line breaks.
+    onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val strings = rememberStrings()
     
@@ -51,13 +55,16 @@ fun ThankYouScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
+        FitWordsText(
             text = if (settings.useArabicThankYou) strings.thankYou else strings.thankYouLocalized,
-            color = Color(settings.buttonBorderColor),
-            fontSize = if (settings.useArabicThankYou) responsiveSp(150.0) else responsiveSp(100.0),
-            lineHeight = if (settings.useArabicThankYou) responsiveSp(150.0) else responsiveSp(100.0),
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
+                style = TextStyle(
+                color = Color(settings.buttonBorderColor),
+                fontSize = if (settings.useArabicThankYou) responsiveSp(150.0) else responsiveSp(100.0),
+                lineHeight = if (settings.useArabicThankYou) responsiveSp(150.0) else responsiveSp(100.0),
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
+            ),
+            onTextLayout = onHeadingTextLayout
         )
     }
 }
