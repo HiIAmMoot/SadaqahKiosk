@@ -175,9 +175,28 @@ device check D5, 2026-09-16.
 
 ---
 
+## Fitted headings can overlap when they wrap
+
+**What.** `MaintenanceScreen` title and `pleaseWait`, and `CustomAmountScreen`
+`enterAmount`, inherit `bodyLarge`'s 24sp line height while fitting font sizes
+from 40–80sp. They fit on one line at 800dp today, but at system font scale
+above 1 or with a longer translation, `FitWordsText` wraps between words and
+the lines can overlap.
+
+**Why it is left.** The current branch addresses the translated headings' width
+fit without changing their line-height behavior; that separate layout change
+needs its own review.
+
+**Fix.** Set an explicit line height around 1.1 times the font size for those
+three styles, then run a screenshot pass at font scale 1.3.
+
+---
+
 ## The translations are machine-produced
 
-**What.** All eight languages were produced without a native reader. Phase 4's
+**What.** All eight languages were produced without a native reader. A second
+machine review was applied on 2026-11-30 (DE, FR, ES, IT, TR, AR), but this is
+still not a native read. Phase 4's
 review caught the Dutch using "gezondheidsgegevens", the GDPR term for
 *medical* data, in a sentence about kiosk health, and the Arabic saying "the
 next kiosk's startup" instead of "its next startup". Both were fixed; neither
@@ -375,6 +394,22 @@ nowhere.
 **Fix.** A diagnostic for every `transaction_status_unknown`, whatever the
 reader state, and its own donor message ("check your bank app before trying
 again", eight languages). Both change behaviour, so they wait for a decision.
+
+## A login the SDK never opens leaves the pre-login retry blocked
+
+**What.** `loginInFlight` is set after `openLoginActivity` returns and cleared only by
+the login's activity result. If the SDK ever returned without launching its login
+(`authenticate()` already calls that case unknowable), the flag stays set for the life
+of the activity: the startup-login retry after an outage never runs again, and the next
+outage before login marks that phantom login as closed for the outage, so the next real
+login result is suppressed once and the operator has to log in again.
+
+**Why it is left.** It needs the SDK to silently not launch, which has never been seen.
+Clearing the outage label when a new login starts would trade this for a late result of
+the closed window going down the normal path.
+
+**Fix, if it is ever seen.** A launch watchdog for interactive logins like the silent
+one, or clear both flags when the activity regains focus with no login on top.
 
 ---
 

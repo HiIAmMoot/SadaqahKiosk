@@ -4,7 +4,7 @@ Everything deferred across telemetry phases 2c through 5, consolidated and order
 
 Run the sessions in order. Each one assumes the state the previous session left behind, so jumping around means re-provisioning.
 
-**Build under test:** `1.4.0-preview`, versionCode 15.
+**Build under test:** `1.4.1`, versionCode 15.
 
 Four checks are marked **settles debt** — they are the only way to close their `docs/known-debt.md` entry, and phase 6 depends on their result.
 
@@ -90,7 +90,7 @@ Stand the backend up from the README rather than from memory. If the published s
 - [x] `[auto]` **D2. Saving a destination again shows it again.** There is no stamp suppressing it, by design. *(4.2)*
 - [x] `[auto]` **D3. Reopening from the analytics screen shows the same content.** *(4.3)*
 - [x] `[auto]` **D4. Both QR codes scan, with a long URL, not a short one.** Each must resolve to exactly the URL printed beside it. Use a realistic privacy-policy URL of 150 characters or more: the original sizing defect passed on short URLs and failed on long ones, which is exactly how it hid. *(4.4)*
-- [x] **D5. Arabic renders correctly.** Reviewed on an emulator screenshot and accepted 2026-09-16: nothing clipped, text right-aligned, layout left-to-right as ruled. Translations accepted as they stand. Both the RTL layout and the machine translations are now entries in `docs/known-debt.md`. Re-check only if the disclosure copy or layout changes. *(4.5)*
+- [x] **D5. Arabic renders correctly.** Reviewed on an emulator screenshot and accepted 2026-09-16: nothing clipped, text right-aligned, layout left-to-right as ruled. Translations accepted as they stand. Both the RTL layout and the machine translations are now entries in `docs/known-debt.md`. Re-check only if the disclosure copy or layout changes. Re-checked on the emulator for the 1.4.1 copy change (AR and DE disclosure screenshots); still to confirm on the bench tablet. *(4.5)*
 - [x] `[auto]` **D6. Saving with no privacy-policy URL shows no disclosure at all.** Then add a URL and save: it appears. *(phase 5)*
 - [x] `[auto]` **D7. Clearing the endpoint stops reporting and deletes the queue**, and the disclosure's claim about that is true. *(4.6)*
 
@@ -132,6 +132,8 @@ The highest-risk session. Five of these call sites sit beside the payment path a
 - [ ] **G7. A checkout with the reader physically off produces one `checkout_no_reader`. Declining a card with the reader connected produces none.** *(3c-ii.7)*
 - [ ] **G8. A normal donation with diagnostics queued completes normally.** *(3c-ii.8)*
 - [ ] **G9. SumUp's own text stays on the tablet.** After G1, G5 and G7, run `adb logcat -d -s SumUpLogin SumUpReader SumUpPayment`: each failure has a line with its `Code:` and `SumUp message:`. Then open the matching diagnostic rows: `detail` holds only `code`, `cause` and, for an app-closed page, `closed_by`, never a `message`. A row with cause `unknown` can now be explained from the logcat line with the same code and time.
+
+- [ ] **G10. Reboot a logged-in kiosk with the router off: the offline screen appears; turn the router on and it logs in by itself and shows the donation grid. Log out on purpose, cause an outage, and confirm it stays on the login screen after the router returns. On the login screen, briefly interrupt wifi; expect no “Login failed” toast and at most one SumUp login window. Check `adb logcat -s NetworkRecovery SumUpLogin`.**
 
 ---
 
