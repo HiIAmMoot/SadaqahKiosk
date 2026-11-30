@@ -1,6 +1,7 @@
 package com.sadaqah.kiosk
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -24,6 +25,26 @@ private fun disclosureMembers(s: Strings): List<String> = listOf(
 )
 
 class TranslationsTest {
+
+    @Test
+    fun `custom amount wording is the short form`() {
+        val expected = mapOf(
+            Language.DUTCH   to Triple("ANDER BEDRAG", "ANDER", "BEDRAG"),
+            Language.ENGLISH to Triple("CUSTOM AMOUNT", "CUSTOM", "AMOUNT"),
+            Language.GERMAN  to Triple("ANDERER BETRAG", "ANDERER", "BETRAG"),
+            Language.FRENCH  to Triple("AUTRE MONTANT", "AUTRE", "MONTANT"),
+            Language.SPANISH to Triple("OTRO IMPORTE", "OTRO", "IMPORTE"),
+            Language.ITALIAN to Triple("ALTRO IMPORTO", "ALTRO", "IMPORTO"),
+            Language.TURKISH to Triple("DİĞER TUTAR", "DİĞER", "TUTAR"),
+            Language.ARABIC  to Triple("مبلغ آخر", "مبلغ", "آخر"),
+        )
+        expected.forEach { (lang, t) ->
+            val s = TranslationManager.stringsFor(lang)
+            assertEquals("${lang.code} customAmount", t.first, s.customAmount)
+            assertEquals("${lang.code} line1", t.second, s.customAmountLine1)
+            assertEquals("${lang.code} line2", t.third, s.customAmountLine2)
+        }
+    }
 
     /**
      * A member present but empty compiles and ships a blank screen. The

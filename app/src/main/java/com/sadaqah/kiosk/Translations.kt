@@ -1159,9 +1159,9 @@ object FrenchStrings : Strings {
     override val logIn = "SE CONNECTER"
 
     override val chooseAmount = "CHOISISSEZ VOTRE MONTANT"
-    override val customAmount = "MONTANT PERSONNALISÉ"
-    override val customAmountLine1 = "MONTANT"
-    override val customAmountLine2 = "PERSONNALISÉ"
+    override val customAmount = "AUTRE MONTANT"
+    override val customAmountLine1 = "AUTRE"
+    override val customAmountLine2 = "MONTANT"
 
     override val enterAmount = "Entrer le montant"
     override val minMaxAmount = "(€1 - €5000)"
@@ -1448,9 +1448,9 @@ object SpanishStrings : Strings {
     override val logIn = "INICIAR SESIÓN"
 
     override val chooseAmount = "ELIGE TU IMPORTE"
-    override val customAmount = "IMPORTE PERSONALIZADO"
-    override val customAmountLine1 = "IMPORTE"
-    override val customAmountLine2 = "PERSONALIZADO"
+    override val customAmount = "OTRO IMPORTE"
+    override val customAmountLine1 = "OTRO"
+    override val customAmountLine2 = "IMPORTE"
 
     override val enterAmount = "Ingresa el importe"
     override val minMaxAmount = "(€1 - €5000)"
@@ -1737,9 +1737,9 @@ object ItalianStrings : Strings {
     override val logIn = "ACCEDI"
 
     override val chooseAmount = "SCEGLI IL TUO IMPORTO"
-    override val customAmount = "IMPORTO PERSONALIZZATO"
-    override val customAmountLine1 = "IMPORTO"
-    override val customAmountLine2 = "PERSONALIZZATO"
+    override val customAmount = "ALTRO IMPORTO"
+    override val customAmountLine1 = "ALTRO"
+    override val customAmountLine2 = "IMPORTO"
 
     override val enterAmount = "Inserisci importo"
     override val minMaxAmount = "(€1 - €5000)"
@@ -2026,9 +2026,9 @@ object TurkishStrings : Strings {
     override val logIn = "GİRİŞ YAP"
 
     override val chooseAmount = "MİKTAR SEÇİN"
-    override val customAmount = "ÖZEL MİKTAR"
-    override val customAmountLine1 = "ÖZEL"
-    override val customAmountLine2 = "MİKTAR"
+    override val customAmount = "DİĞER TUTAR"
+    override val customAmountLine1 = "DİĞER"
+    override val customAmountLine2 = "TUTAR"
 
     override val enterAmount = "Miktar girin"
     override val minMaxAmount = "(€1 - €5000)"
@@ -2315,9 +2315,9 @@ object ArabicStrings : Strings {
     override val logIn = "تسجيل الدخول"
 
     override val chooseAmount = "اختر المبلغ"
-    override val customAmount = "مبلغ مخصص"
+    override val customAmount = "مبلغ آخر"
     override val customAmountLine1 = "مبلغ"
-    override val customAmountLine2 = "مخصص"
+    override val customAmountLine2 = "آخر"
 
     override val enterAmount = "أدخل المبلغ"
     override val minMaxAmount = "(€1 - €5000)"
