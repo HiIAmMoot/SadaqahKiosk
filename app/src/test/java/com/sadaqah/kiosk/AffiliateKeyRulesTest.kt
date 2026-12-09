@@ -44,4 +44,14 @@ class AffiliateKeyRulesTest {
     fun `normalise refuses blank`() {
         assertNull(AffiliateKeyRules.normalise(" \n "))
     }
+
+    @Test
+    fun `login uses the saved key even when the typed key is empty`() {
+        assertEquals("sup_afk_saved", AffiliateKeyRules.loginKey("sup_afk_saved", ""))
+    }
+
+    @Test
+    fun `login uses the typed key trimmed when none is saved`() {
+        assertEquals("sup_afk_typed", AffiliateKeyRules.loginKey("", " sup_afk_typed\n"))
+    }
 }

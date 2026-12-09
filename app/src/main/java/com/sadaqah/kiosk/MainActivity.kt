@@ -435,6 +435,12 @@ class MainActivity : FragmentActivity() {
         // same unloaded value, so neither layer caught it.
         var loginAfterFirstFrame = false
         savedAffiliateKey = prefs.getString("affiliate_key", null).orEmpty()
+        // Loaded in test mode too: switching test mode off later lands on a login
+        // screen that hides the field, so the key must already be in place.
+        if (savedAffiliateKey.isNotEmpty()) {
+            affiliateKey = savedAffiliateKey
+            CrashContext.affiliateKey = affiliateKey
+        }
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -750,7 +756,11 @@ class MainActivity : FragmentActivity() {
                     affiliateKey = affiliateKey,
                     onAffiliateKeyChange = { affiliateKey = it; CrashContext.affiliateKey = affiliateKey },
                     onLogin = { },
-                    authenticate = { authenticate(affiliateKey) },
+                    authenticate = {
+                        affiliateKey = AffiliateKeyRules.loginKey(savedAffiliateKey, affiliateKey)
+                        CrashContext.affiliateKey = affiliateKey
+                        authenticate(affiliateKey)
+                    },
                     connectCardReader = { connectCardReader() },
                     makePayment = { amount -> makePayment(amount) },
                     settings = settings,

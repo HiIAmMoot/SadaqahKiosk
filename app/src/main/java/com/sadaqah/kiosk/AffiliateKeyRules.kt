@@ -30,4 +30,12 @@ object AffiliateKeyRules {
 
     /** @return the key without pasted spaces or line breaks around it, or null when empty. */
     fun normalise(input: String): String? = input.trim().ifEmpty { null }
+
+    /**
+     * @return the key LOG IN must use: the saved one when there is one, else what was typed, trimmed.
+     * @dev With a saved key the field is hidden, so whatever sits in the typing state
+     *  (empty after a test-mode start, for one) must never decide the login.
+     */
+    fun loginKey(savedKey: String, typedKey: String): String =
+        savedKey.ifBlank { typedKey.trim() }
 }
