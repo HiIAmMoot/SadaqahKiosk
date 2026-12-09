@@ -55,11 +55,12 @@ fun KioskLogo(uri: Uri, contentDescription: String?, size: Dp, modifier: Modifie
 }
 
 private suspend fun loadFitted(context: Context, uri: Uri, boxPx: Int): ImageBitmap? = try {
-    // 4x the box caps decode memory for a huge photo logo while leaving enough
-    // pixels for the average below; a software bitmap is needed to read pixels.
+    // 2x the box caps decode memory for a huge photo logo (the average holds ~20
+    // bytes per source pixel) while leaving it enough pixels to smooth the edges.
+    // A software bitmap is needed to read the pixels.
     val request = ImageRequest.Builder(context)
         .data(uri)
-        .size(boxPx * 4)
+        .size(boxPx * 2)
         .precision(Precision.INEXACT)
         .allowHardware(false)
         .build()
