@@ -177,7 +177,7 @@ Column(
                     modifier = Modifier
                         .size(responsiveDp(320.dp))
                         .clip(RoundedCornerShape(responsiveDp(12.dp))),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Fit
                 )
             } else {
                 Spacer(modifier = Modifier.height(responsiveDp(320.dp)))

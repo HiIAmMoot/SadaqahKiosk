@@ -185,7 +185,7 @@ fun AffiliateLoginScreen(
                     modifier = Modifier
                         .size(responsiveDp(400.dp))
                         .clip(RoundedCornerShape(responsiveDp(12.dp))),
-                    contentScale = ContentScale.Crop
+                    contentScale = ContentScale.Fit
                 )
             }
             else {
