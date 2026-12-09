@@ -33,6 +33,7 @@ import com.sadaqah.kiosk.responsiveSp
 @Composable
 fun AffiliateLoginScreen(
     affiliateKey: String,
+    showKeyField: Boolean,
     onKeyChange: (String) -> Unit,
     onLogin: () -> Unit,
     authenticate: (String) -> Unit,
@@ -101,7 +102,11 @@ fun AffiliateLoginScreen(
 
             Spacer(modifier = Modifier.height(responsiveDp(200.dp)))
             val fieldHeight = responsiveDp(70.dp).coerceAtLeast(56.dp)
-            Box(
+            // A saved key is not shown here (AffiliateKeyRules): it is edited in
+            // settings. The empty slot keeps LOG IN where operators expect it.
+            if (!showKeyField) {
+                Spacer(modifier = Modifier.height(fieldHeight))
+            } else Box(
                 modifier = Modifier
                     .height(fieldHeight)
                     .fillMaxWidth()

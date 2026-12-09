@@ -67,6 +67,7 @@ fun SettingsScreen(
     onPinApp: () -> Unit,
     onShowSetupStatus: () -> Unit,
     onShowDonationHistory: () -> Unit = {},
+    onShowAffiliateKeySettings: () -> Unit = {},
     onShowAnalyticsSettings: () -> Unit = {},
     onActivateScreensaver: () -> Unit,
     onTestModeChange: (Boolean) -> Unit,
@@ -583,6 +584,14 @@ fun SettingsScreen(
                             color = Color(settings.buttonColor),
                             borderColor = Color(settings.buttonBorderColor),
                             onClick = onShowDonationHistory,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+
+                        ActionButton(
+                            text = strings.affiliateKeySettings,
+                            color = Color(settings.buttonColor),
+                            borderColor = Color(settings.buttonBorderColor),
+                            onClick = onShowAffiliateKeySettings,
                             modifier = Modifier.fillMaxWidth()
                         )
 

@@ -280,6 +280,8 @@ class MainActivity : FragmentActivity() {
     var settings: Settings by mutableStateOf(Settings())
     var isLoggedIn by mutableStateOf(false)
     var affiliateKey by mutableStateOf("")
+    /** The key stored in prefs ("affiliate_key"), not the text being typed; drives AffiliateKeyRules. */
+    var savedAffiliateKey by mutableStateOf("")
     var isEditingSettings by mutableStateOf(false)
     var isPickingColor by mutableStateOf(false)
     var colorLabel by mutableStateOf("")
@@ -301,6 +303,7 @@ class MainActivity : FragmentActivity() {
     var isConnectingCardReader by mutableStateOf(false)
     var showSetupStatus by mutableStateOf(false)
     var showDonationHistory by mutableStateOf(false)
+    var showAffiliateKeySettings by mutableStateOf(false)
     var showAnalyticsSettings by mutableStateOf(false)
     // Null means "no disclosure to show" — set only from onShowAnalyticsSettings's
     // exit branch (consuming disclosurePendingUrl) or from the explicit reopen row,
@@ -431,6 +434,7 @@ class MainActivity : FragmentActivity() {
         // authenticate() carries the same guard internally and was reading the
         // same unloaded value, so neither layer caught it.
         var loginAfterFirstFrame = false
+        savedAffiliateKey = prefs.getString("affiliate_key", null).orEmpty()
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -713,6 +717,7 @@ class MainActivity : FragmentActivity() {
                             showSetupStatus = false
                             setupStatusFromOffline = false
                             showDonationHistory = false
+                            showAffiliateKeySettings = false
                             closeAnalyticsSettings()
                             // A stale disclosure or a stale arm-to-show-it must not
                             // survive this — the trigger is a save during a real
@@ -780,6 +785,10 @@ class MainActivity : FragmentActivity() {
                     onShowSetupStatus = { showSetupStatus = it },
                     showDonationHistory = showDonationHistory,
                     onShowDonationHistory = { showDonationHistory = it },
+                    showAffiliateKeySettings = showAffiliateKeySettings,
+                    onShowAffiliateKeySettings = { showAffiliateKeySettings = it },
+                    savedAffiliateKey = savedAffiliateKey,
+                    onSaveAffiliateKey = { saveAffiliateKey(it) },
                     donationHistory = donationHistory,
                     showAnalyticsSettings = showAnalyticsSettings,
                     onShowAnalyticsSettings = { opening ->
@@ -951,6 +960,7 @@ class MainActivity : FragmentActivity() {
                 ) {
                     Toast.makeText(this, strings.logInSuccessful, Toast.LENGTH_SHORT).show()
                     prefs.edit() { putString("affiliate_key", affiliateKey) }
+                    savedAffiliateKey = affiliateKey
                     isLoggedIn = true
                     autoLoginPending = false
                     // Not clearCounters(): a successful login only proves the
@@ -1296,6 +1306,8 @@ class MainActivity : FragmentActivity() {
 
     fun activateScreensaver() {
         isEditingSettings = false
+        // The key screen holds a half-typed key; don't reopen it with the next settings visit.
+        showAffiliateKeySettings = false
         // Same reasoning as the inactivity bounce: leaving the settings stack
         // here is not a dismissal, so a disclosure (or an armed-but-unshown one)
         // must not linger to surface on whatever settings screen is opened next.
@@ -2501,6 +2513,7 @@ class MainActivity : FragmentActivity() {
             showSetupStatus = false
             setupStatusFromOffline = false
             showDonationHistory = false
+            showAffiliateKeySettings = false
             closeAnalyticsSettings()
             // Load-bearing, not just consistent with the other two teardown
             // sites (the inactivity bounce, and activateScreensaver()):
@@ -2574,6 +2587,7 @@ class MainActivity : FragmentActivity() {
         result.secrets[SettingsExportFile.KEY_AFFILIATE]?.takeIf { it.isNotBlank() }?.let { key ->
             affiliateKey = key
             prefs.edit { putString("affiliate_key", key) }
+            savedAffiliateKey = key
             // A stale key here disarms the crash handler's exact-match scrub
             // for exactly the key that was just imported.
             CrashContext.affiliateKey = key
@@ -3323,6 +3337,28 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * @notice Saves an affiliate key typed on the settings screen.
+     * @dev Refused while logged in (AffiliateKeyRules.canEdit): the screen already
+     *  shows the key read-only then, this guards a stale tap. Login stays a separate
+     *  step on the login screen, as the owner decided.
+     */
+    fun saveAffiliateKey(input: String) {
+        if (!AffiliateKeyRules.canEdit(isLoggedIn)) return
+        val strings = TranslationManager.currentStrings()
+        val key = AffiliateKeyRules.normalise(input)
+        if (key == null) {
+            Toast.makeText(this, strings.affiliateKeyEmpty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        affiliateKey = key
+        savedAffiliateKey = key
+        prefs.edit { putString("affiliate_key", key) }
+        CrashContext.affiliateKey = key
+        Toast.makeText(this, strings.affiliateKeySaved, Toast.LENGTH_SHORT).show()
+        showAffiliateKeySettings = false
+    }
+
     fun logout() {
         // Clear SumUp's cached email/password but keep the affiliate key —
         // operators almost always log back in under the same merchant, so
@@ -3395,6 +3431,10 @@ fun AppUI(
     showSetupStatus: Boolean,
     showDonationHistory: Boolean,
     onShowDonationHistory: (Boolean) -> Unit,
+    showAffiliateKeySettings: Boolean,
+    onShowAffiliateKeySettings: (Boolean) -> Unit,
+    savedAffiliateKey: String,
+    onSaveAffiliateKey: (String) -> Unit,
     donationHistory: DonationHistory,
     showAnalyticsSettings: Boolean,
     onShowAnalyticsSettings: (Boolean) -> Unit,
@@ -3485,6 +3525,13 @@ fun AppUI(
                 strings = rememberStrings(),
                 onDismiss = onDismissDisclosure
             )
+            showAffiliateKeySettings -> AffiliateKeyScreen(
+                settings = settings,
+                savedKey = savedAffiliateKey,
+                isLoggedIn = isLoggedIn,
+                onSave = onSaveAffiliateKey,
+                onBack = { onShowAffiliateKeySettings(false) }
+            )
             showAnalyticsSettings -> AnalyticsSettingsScreen(
                 view = analyticsView,
                 settings = settings,
@@ -3540,6 +3587,7 @@ fun AppUI(
                 onPinApp = onPinApp,
                 onShowSetupStatus = { onShowSetupStatus(true) },
                 onShowDonationHistory = { onShowDonationHistory(true) },
+                onShowAffiliateKeySettings = { onShowAffiliateKeySettings(true) },
                 onShowAnalyticsSettings = { onShowAnalyticsSettings(true) },
                 onActivateScreensaver = onActivateScreensaver,
                 onTestModeChange = onTestModeChange,
@@ -3564,6 +3612,7 @@ fun AppUI(
     } else if (!isLoggedIn) {
         AffiliateLoginScreen(
             affiliateKey = affiliateKey,
+            showKeyField = AffiliateKeyRules.showKeyField(savedAffiliateKey),
             onKeyChange = onAffiliateKeyChange,
             onLogin = onLogin,
             authenticate = authenticate,
