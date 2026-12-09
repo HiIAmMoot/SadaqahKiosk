@@ -22,7 +22,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import coil3.compose.rememberAsyncImagePainter
+import com.sadaqah.kiosk.ui.KioskLogo
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.donationGridColumns
@@ -171,13 +171,11 @@ Column(
                 val logoUri = remember(settings.logoUri) {
                     settings.logoUri.toUri()
                 }
-                Image(
-                    painter = rememberAsyncImagePainter(logoUri),
+                KioskLogo(
+                    uri = logoUri,
                     contentDescription = "Logo",
-                    modifier = Modifier
-                        .size(responsiveDp(320.dp))
-                        .clip(RoundedCornerShape(responsiveDp(12.dp))),
-                    contentScale = ContentScale.Fit
+                    size = responsiveDp(320.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(responsiveDp(12.dp)))
                 )
             } else {
                 Spacer(modifier = Modifier.height(responsiveDp(320.dp)))
