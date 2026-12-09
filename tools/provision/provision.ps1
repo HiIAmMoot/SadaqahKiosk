@@ -173,6 +173,27 @@ $boot = (Adb shell getprop sys.boot_completed) -join "`n"
 if ($boot.Trim() -ne "1") { Die "device has not finished booting" }
 Ok "device ready"
 
+# --- vendor app picker ----------------------------------------------------
+# Lenovo tablets ship Aura's "recommended apps" screen, which comes up after the
+# setup wizard and pushes app downloads. On a kiosk it can surface over the app,
+# so it goes before anything else. disable-user, not uninstall: the package
+# stays on the system image and `pm enable com.aura.oobe.lenovo` restores it.
+Step "vendor app picker"
+$aura = "com.aura.oobe.lenovo"
+# pm's filter is a substring match, so the exact name is checked here.
+$auraLine = "(?m)^package:$([regex]::Escape($aura))\s*$"
+if (((Adb shell "pm list packages $aura") -join "`n") -notmatch $auraLine) {
+    Ok "no Aura app picker on this tablet"
+} elseif (((Adb shell "pm list packages -d $aura") -join "`n") -match $auraLine) {
+    Ok "Aura app picker already disabled"
+} elseif (Sh "pm disable-user --user 0 $aura" -What "disable Aura app picker") {
+    if (((Adb shell "pm list packages -d $aura") -join "`n") -match $auraLine) {
+        Ok "Aura app picker disabled"
+    } else {
+        Warn "Aura app picker did not stay disabled: run 'adb shell pm disable-user --user 0 $aura' by hand"
+    }
+}
+
 # --- install --------------------------------------------------------------
 Step "installing $Apk"
 $r = (Adb install -r -g $Apk) -join "`n"
