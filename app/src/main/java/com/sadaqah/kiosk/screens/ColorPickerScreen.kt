@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -152,6 +153,7 @@ fun ColorPickerScreen(
             RgbaInputs(
                 color = newColor,
                 controller = controller,
+                textColor = Color(settings.buttonBorderColor),
                 onColorChange = { adjustedColor ->
                     newColor = adjustedColor
                 }
@@ -222,10 +224,16 @@ fun ColorSwatch(
     )
 }
 
+/**
+ * @notice The R/G/B/A number fields under the colour wheel.
+ * @dev [textColor] is the kiosk's text colour: the screen draws on the kiosk's own
+ *  background, so Material's default black text was unreadable on dark themes.
+ */
 @Composable
 fun RgbaInputs(
     color: Color,
     controller: ColorPickerController,
+    textColor: Color,
     onColorChange: (Color) -> Unit
 ) {
     var r by remember { mutableFloatStateOf(color.red) }
@@ -300,6 +308,15 @@ fun RgbaInputs(
                 label = { Text(label) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = textColor,
+                    unfocusedTextColor = textColor,
+                    focusedLabelColor = textColor,
+                    unfocusedLabelColor = textColor.copy(alpha = 0.7f),
+                    focusedBorderColor = textColor,
+                    unfocusedBorderColor = textColor.copy(alpha = 0.5f),
+                    cursorColor = textColor,
+                ),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.NumberPassword
                 )
