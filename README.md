@@ -187,7 +187,8 @@ fleet rollout.
 `tools/provision/provision.ps1` configures a freshly reset tablet end to end
 in one run: it turns off Lenovo's "recommended apps" welcome screen (the Aura
 app picker, `pm enable com.aura.oobe.lenovo` brings it back), connects wifi,
-stops the screen timing out, turns on Bluetooth
+stops the screen timing out, mutes the tablet (volumes to their minimum, no
+touch, lock screen or charging sounds), turns on Bluetooth
 and location, enables adaptive brightness, allows screen pinning, turns on
 Lenovo battery charge protection, installs the APK, makes the app device owner,
 imports settings including every credential, applies a logo, stamps the
