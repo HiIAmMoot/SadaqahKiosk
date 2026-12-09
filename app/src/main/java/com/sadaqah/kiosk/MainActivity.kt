@@ -943,7 +943,12 @@ class MainActivity : FragmentActivity() {
                     Log.d("SumUpLogin", "Login result while offline — suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
-                } else if (resultCode == 1 && data != null) {
+                } else if (LoginResult.isLoggedIn(
+                        resultCode,
+                        data != null,
+                        data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    )
+                ) {
                     Toast.makeText(this, strings.logInSuccessful, Toast.LENGTH_SHORT).show()
                     prefs.edit() { putString("affiliate_key", affiliateKey) }
                     isLoggedIn = true
