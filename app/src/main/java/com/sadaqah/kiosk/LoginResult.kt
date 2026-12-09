@@ -3,8 +3,9 @@ package com.sadaqah.kiosk
 /**
  * @notice Decides whether a SumUp login activity result means the kiosk is logged in.
  * @dev SumUp 7.x answers openLoginActivity on a session that is still live with
- *  ERROR_ALREADY_LOGGED_IN (11) instead of SUCCESSFUL (1); 5.0.4 never did. Every
- *  startup login and every reinit hits that case, so treating it as a failure
+ *  ERROR_ALREADY_LOGGED_IN (11) instead of SUCCESSFUL (1); 5.0.4 never did. A
+ *  startup login or reinit hits that case whenever the SDK still holds a session
+ *  (the normal state on a kiosk), so treating it as a failure
  *  shows a logged-out kiosk and counts toward an automatic restart.
  */
 object LoginResult {
