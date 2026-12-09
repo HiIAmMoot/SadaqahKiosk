@@ -70,7 +70,7 @@ import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
 import com.sumup.merchant.reader.api.SumUpPayment
 import com.sumup.merchant.reader.ReaderModuleCoreState
-import com.sumup.merchant.reader.api.SumUpState
+import com.sumup.reader.sdk.api.SumUpState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -989,7 +989,7 @@ class MainActivity : FragmentActivity() {
             2 -> {
                 cardReaderPageTimeoutJob?.cancel()
                 val readerConnected = try {
-                    ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                    SumUpAPI.isCardReaderConnected()
                 } catch (e: Exception) { false }
                 isConnectingCardReader = false
                 stopPairingUnpin()
@@ -1072,7 +1072,7 @@ class MainActivity : FragmentActivity() {
                     // reads false in steady state and would fire on every declined card. Ask the
                     // SDK directly, same call as the poll and the code-2 arm above.
                     val readerPresent = try {
-                        ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                        SumUpAPI.isCardReaderConnected()
                     } catch (t: Throwable) { false }
                     if (!readerPresent) {
                         reportDiagnostic(DiagnosticKind.CHECKOUT_NO_READER, detail = {
@@ -1175,7 +1175,7 @@ class MainActivity : FragmentActivity() {
             delay(500)
             if (!isConnectingCardReader) return@launch
             val sdkConnected = try {
-                ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                SumUpAPI.isCardReaderConnected()
             } catch (e: Exception) { false }
             val gattNow = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -1309,7 +1309,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun disconnectCardReader() {
-        ReaderModuleCoreState.Instance()?.mReaderCoreManager?.let { rm ->
+        ReaderModuleCoreState.Instance()?.daggerHandler?.sumUpHelperComponent?.getReaderCoreManager()?.let { rm ->
             Log.d("CardReader", "Disconnecting card reader")
             rm.disconnect()
         }

@@ -13,7 +13,7 @@ android {
         minSdk = 30
         targetSdk = 35
         versionCode = 15
-        versionName = "1.4.1"
+        versionName = "1.5.0-preview"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -30,7 +30,7 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
-        //isCoreLibraryDesugaringEnabled = true
+        isCoreLibraryDesugaringEnabled = true
     }
     kotlinOptions {
         jvmTarget = "11"
@@ -70,8 +70,8 @@ dependencies {
     implementation(libs.compose.colorpicker)
 
 
-    // Desugaring (REQUIRED for SumUp 7.0.0)
-    //coreLibraryDesugaring(libs.desugar.jdk.libs)
+    // SumUp 6.0+ requires core library desugaring
+    coreLibraryDesugaring(libs.desugar.jdk.libs)
 
     // Coil
     implementation(libs.coil.compose)
