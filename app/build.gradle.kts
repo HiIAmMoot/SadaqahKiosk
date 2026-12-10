@@ -12,8 +12,8 @@ android {
         applicationId = "com.sadaqah.kiosk"
         minSdk = 30
         targetSdk = 35
-        versionCode = 16
-        versionName = "2.0.0"
+        versionCode = 17
+        versionName = "2.0.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
