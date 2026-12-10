@@ -41,6 +41,28 @@ object PinPolicy {
     /** Synthetic-close label for a login screen closed by that timeout. */
     const val LOGIN_TIMEOUT_LABEL = "login_timeout"
 
-    /** A timeout close is not a SumUp failure and must not count as one. */
-    fun isLoginTimeoutClose(closedBy: String?): Boolean = closedBy == LOGIN_TIMEOUT_LABEL
+    /**
+     * A timeout close is not a SumUp failure and must not count as one. A
+     * successful login always wins: staff can finish logging in during the
+     * moment the timeout fires, before the result is delivered.
+     */
+    fun isLoginTimeoutClose(closedBy: String?, loggedIn: Boolean): Boolean =
+        !loggedIn && closedBy == LOGIN_TIMEOUT_LABEL
+
+    /**
+     * Whether a pin request Android ignored is retried a minute later. Only
+     * with lock-task permission (device owner): on a plain install
+     * startLockTask() just shows Android's "pin this app?" dialog, and
+     * re-showing it every minute would nag an unattended kiosk forever.
+     */
+    fun retryIgnoredPin(lockTaskPermitted: Boolean, shouldBePinned: Boolean): Boolean =
+        lockTaskPermitted && shouldBePinned
+
+    /**
+     * After the first interactive login the card reader page normally takes
+     * over the pairing unpin. When it doesn't open (Bluetooth off, offline),
+     * the login's pairing unpin must end here, or it keeps the kiosk unpinned
+     * with nothing left to relock it.
+     */
+    fun endPairingAfterFirstLogin(readerPageOpening: Boolean): Boolean = !readerPageOpening
 }

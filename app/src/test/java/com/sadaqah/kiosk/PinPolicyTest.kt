@@ -54,10 +54,41 @@ class PinPolicyTest {
 
     @Test
     fun onlyTheTimeoutLabelCountsAsATimeoutClose() {
-        assertTrue(PinPolicy.isLoginTimeoutClose(PinPolicy.LOGIN_TIMEOUT_LABEL))
-        assertFalse(PinPolicy.isLoginTimeoutClose("login_watchdog"))
-        assertFalse(PinPolicy.isLoginTimeoutClose("teardown"))
-        assertFalse(PinPolicy.isLoginTimeoutClose(null))
+        assertTrue(PinPolicy.isLoginTimeoutClose(PinPolicy.LOGIN_TIMEOUT_LABEL, loggedIn = false))
+        assertFalse(PinPolicy.isLoginTimeoutClose("login_watchdog", loggedIn = false))
+        assertFalse(PinPolicy.isLoginTimeoutClose("teardown", loggedIn = false))
+        assertFalse(PinPolicy.isLoginTimeoutClose(null, loggedIn = false))
+    }
+
+    /** Staff finished logging in just as the timeout fired: the login wins. */
+    @Test
+    fun aSuccessfulLoginIsNeverTreatedAsATimeoutClose() {
+        assertFalse(PinPolicy.isLoginTimeoutClose(PinPolicy.LOGIN_TIMEOUT_LABEL, loggedIn = true))
+    }
+
+    /** Device owner: an ignored pin is retried. */
+    @Test
+    fun anIgnoredPinIsRetriedWhenLockTaskIsPermitted() {
+        assertTrue(PinPolicy.retryIgnoredPin(lockTaskPermitted = true, shouldBePinned = true))
+    }
+
+    /** Plain install: startLockTask only shows Android's pin dialog; don't re-show it every minute. */
+    @Test
+    fun anIgnoredPinIsNotRetriedWithoutLockTaskPermission() {
+        assertFalse(PinPolicy.retryIgnoredPin(lockTaskPermitted = false, shouldBePinned = true))
+    }
+
+    @Test
+    fun anIgnoredPinIsNotRetriedWhenTheKioskShouldStayUnpinned() {
+        assertFalse(PinPolicy.retryIgnoredPin(lockTaskPermitted = true, shouldBePinned = false))
+    }
+
+    /** First login with Bluetooth off or offline: no reader page opens, so the
+     *  login's pairing unpin must end or nothing can relock the kiosk. */
+    @Test
+    fun theLoginPairingUnpinEndsWhenNoReaderPageOpened() {
+        assertTrue(PinPolicy.endPairingAfterFirstLogin(readerPageOpening = false))
+        assertFalse(PinPolicy.endPairingAfterFirstLogin(readerPageOpening = true))
     }
 
     @Test

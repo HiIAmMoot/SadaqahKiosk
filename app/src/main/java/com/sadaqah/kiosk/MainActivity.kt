@@ -966,10 +966,18 @@ class MainActivity : FragmentActivity() {
                 cancelSilentLoginWatchdog()
                 interactiveLoginTimeoutJob?.cancel()
                 interactiveLoginTimeoutJob = null
-                if (PinPolicy.isLoginTimeoutClose(closedBy)) {
+                val loginSucceeded = LoginResult.isLoggedIn(
+                    resultCode,
+                    data != null,
+                    data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                )
+                if (PinPolicy.isLoginTimeoutClose(closedBy, loginSucceeded)) {
                     // Closed by our own 10-min timeout: nobody was logging in,
                     // so this is no SumUp failure. Back to the kiosk, relock.
                     Log.d("SumUpLogin", "Login screen closed after timeout — suppressing")
+                    // This close settles any outage close racing it too; a stale
+                    // flag would swallow the next real login.
+                    loginClosedForOutage = false
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
                 } else if (loginClosedForOutage) {
@@ -1003,6 +1011,13 @@ class MainActivity : FragmentActivity() {
                     if (firstLogIn) {
                         connectCardReader()
                         firstLogIn = false
+                        // connectCardReader() returns early (Bluetooth off,
+                        // offline) without opening the reader page that would
+                        // otherwise end this login's pairing unpin.
+                        if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                            stopPairingUnpin()
+                            scheduleAutoPinIfReady()
+                        }
                     } else {
                         stopPairingUnpin()
                         scheduleAutoPinIfReady()
@@ -1202,7 +1217,9 @@ class MainActivity : FragmentActivity() {
             delay(PinPolicy.PIN_VERIFY_DELAY_MS)
             val locked = isLockTaskActive()
             isPinned = locked
-            if (!locked && PinPolicy.shouldBePinned(pinInputs(locked))) {
+            val permitted = getSystemService(DevicePolicyManager::class.java)
+                ?.isLockTaskPermitted(packageName) == true
+            if (!locked && PinPolicy.retryIgnoredPin(permitted, PinPolicy.shouldBePinned(pinInputs(locked)))) {
                 Log.w("ScreenPin", "Pin request was ignored by Android; retrying via auto-pin")
                 scheduleAutoPinIfReady()
             }
