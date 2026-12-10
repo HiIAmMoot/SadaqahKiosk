@@ -173,6 +173,27 @@ $boot = (Adb shell getprop sys.boot_completed) -join "`n"
 if ($boot.Trim() -ne "1") { Die "device has not finished booting" }
 Ok "device ready"
 
+# --- vendor app picker ----------------------------------------------------
+# Lenovo tablets ship Aura's "recommended apps" screen, which comes up after the
+# setup wizard and pushes app downloads. On a kiosk it can surface over the app,
+# so it goes before anything else. disable-user, not uninstall: the package
+# stays on the system image and `pm enable com.aura.oobe.lenovo` restores it.
+Step "vendor app picker"
+$aura = "com.aura.oobe.lenovo"
+# pm's filter is a substring match, so the exact name is checked here.
+$auraLine = "(?m)^package:$([regex]::Escape($aura))\s*$"
+if (((Adb shell "pm list packages $aura") -join "`n") -notmatch $auraLine) {
+    Ok "no Aura app picker on this tablet"
+} elseif (((Adb shell "pm list packages -d $aura") -join "`n") -match $auraLine) {
+    Ok "Aura app picker already disabled"
+} elseif (Sh "pm disable-user --user 0 $aura" -What "disable Aura app picker") {
+    if (((Adb shell "pm list packages -d $aura") -join "`n") -match $auraLine) {
+        Ok "Aura app picker disabled"
+    } else {
+        Warn "Aura app picker did not stay disabled: run 'adb shell pm disable-user --user 0 $aura' by hand"
+    }
+}
+
 # --- install --------------------------------------------------------------
 Step "installing $Apk"
 $r = (Adb install -r -g $Apk) -join "`n"
@@ -355,6 +376,51 @@ Sh "settings put system screen_brightness_mode 1" -What "adaptive brightness" | 
 Sh "settings put secure lock_to_app_enabled 1" -What "pinning fallback" | Out-Null
 Sh "svc power stayon true" -What "stay awake while charging" | Out-Null
 Ok "never sleeps, adaptive brightness, pinning allowed"
+
+# --- sound ----------------------------------------------------------------
+# A kiosk stands in a prayer hall: no clicks, chimes or charging sounds. The
+# alarm stream has a floor above 0 on Android, so it goes to its minimum.
+# Non-fatal: a kiosk that still beeps takes donations just the same.
+#
+# `cmd audio set-volume`, not `cmd media_session volume --set`: on the TB305FU
+# the latter left the alarm at 8 and its --get reported a different device than
+# the speaker, so it showed 0 for streams that were still audible. The check
+# reads the speaker's index from dumpsys instead. Tablets fold system and
+# notification into ring, so those two have no dumpsys block of their own and
+# are covered by ring's check.
+Step "muting the tablet"
+$streams = @(
+    @{ Id = 1; Name = "system";       Dump = "STREAM_SYSTEM" },
+    @{ Id = 2; Name = "ring";         Dump = "STREAM_RING" },
+    @{ Id = 3; Name = "media";        Dump = "STREAM_MUSIC" },
+    @{ Id = 4; Name = "alarm";        Dump = "STREAM_ALARM" },
+    @{ Id = 5; Name = "notification"; Dump = "STREAM_NOTIFICATION" }
+)
+function Get-StreamBlock([string]$Dump, [string]$Name) {
+    if ($Dump -match "(?ms)^- ${Name}:\s*\n(.*?)(?=^- STREAM_|\z)") { return $Matches[1] }
+    return $null
+}
+$dump = (Adb shell "dumpsys audio") -join "`n"
+foreach ($st in $streams) {
+    $block = Get-StreamBlock $dump $st.Dump
+    $st.Min = if ($block -and $block -match "Min: (\d+)") { [int]$Matches[1] } else { 0 }
+    Sh "cmd audio set-volume $($st.Id) $($st.Min)" -What "$($st.Name) volume" | Out-Null
+}
+$dump = (Adb shell "dumpsys audio") -join "`n"
+$loud = @()
+foreach ($st in $streams) {
+    $block = Get-StreamBlock $dump $st.Dump
+    if (-not $block) { continue }
+    if ($block -notmatch "\(speaker\): (\d+)" -or [int]$Matches[1] -gt $st.Min) { $loud += $st.Name }
+}
+Sh "settings put system sound_effects_enabled 0" -What "touch sounds" | Out-Null
+Sh "settings put system lockscreen_sounds_enabled 0" -What "lock screen sounds" | Out-Null
+Sh "settings put secure charging_sounds_enabled 0" -What "charging sound" | Out-Null
+if ($loud.Count -gt 0) {
+    Warn "volume did not go down for: $($loud -join ', '): turn it down by hand"
+} else {
+    Ok "volumes at minimum, touch, lock screen and charging sounds off"
+}
 
 # --- data reduction -------------------------------------------------------
 # The UID is assigned at install and changes on reinstall, so it is read now

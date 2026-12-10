@@ -175,6 +175,9 @@ interface Strings {
     val notLoggedIn: String
     val locationRequired: String
     val affiliateKeySaved: String
+    val affiliateKeySettings: String
+    val affiliateKeyLogOutToEdit: String
+    val affiliateKeyEmpty: String
     val reinitializing: String
     val reinitialized: String
     val tapAgainToReset: String
@@ -470,6 +473,9 @@ object DutchStrings : Strings {
     override val notLoggedIn = "Niet ingelogd bij SumUp"
     override val locationRequired = "Locatie vereist"
     override val affiliateKeySaved = "Affiliate Key Opgeslagen"
+    override val affiliateKeySettings = "SumUp affiliate key"
+    override val affiliateKeyLogOutToEdit = "Log uit om de key te wijzigen"
+    override val affiliateKeyEmpty = "Vul een affiliate key in"
     override val reinitializing = "Opnieuw initialiseren..."
     override val reinitialized = "SumUp opnieuw geïnitialiseerd"
     override val tapAgainToReset = "Tik nogmaals om te resetten"
@@ -759,6 +765,9 @@ object EnglishStrings : Strings {
     override val notLoggedIn = "Not logged in to SumUp"
     override val locationRequired = "Location required"
     override val affiliateKeySaved = "Affiliate Key Saved"
+    override val affiliateKeySettings = "SumUp affiliate key"
+    override val affiliateKeyLogOutToEdit = "Log out to change the key"
+    override val affiliateKeyEmpty = "Enter an affiliate key"
     override val reinitializing = "Reinitializing SumUp..."
     override val reinitialized = "SumUp reinitialized"
     override val tapAgainToReset = "Tap again to reset"
@@ -962,6 +971,9 @@ object GermanStrings : Strings {
     override val notLoggedIn = "Nicht bei SumUp angemeldet"
     override val locationRequired = "Standort erforderlich"
     override val affiliateKeySaved = "Affiliate Key Gespeichert"
+    override val affiliateKeySettings = "SumUp-Affiliate-Key"
+    override val affiliateKeyLogOutToEdit = "Melden Sie sich ab, um den Key zu ändern"
+    override val affiliateKeyEmpty = "Geben Sie einen Affiliate-Key ein"
     override val reinitializing = "Wird neu initialisiert..."
     override val reinitialized = "SumUp neu initialisiert"
     override val tapAgainToReset = "Nochmals tippen zum Zurücksetzen"
@@ -1251,6 +1263,9 @@ object FrenchStrings : Strings {
     override val notLoggedIn = "Non connecté à SumUp"
     override val locationRequired = "Localisation requise"
     override val affiliateKeySaved = "Clé Affilié Sauvegardée"
+    override val affiliateKeySettings = "Clé affilié SumUp"
+    override val affiliateKeyLogOutToEdit = "Déconnectez-vous pour modifier la clé"
+    override val affiliateKeyEmpty = "Saisissez une clé affilié"
     override val reinitializing = "Réinitialisation..."
     override val reinitialized = "SumUp réinitialisé"
     override val tapAgainToReset = "Toucher à nouveau pour réinitialiser"
@@ -1540,6 +1555,9 @@ object SpanishStrings : Strings {
     override val notLoggedIn = "No conectado a SumUp"
     override val locationRequired = "Ubicación requerida"
     override val affiliateKeySaved = "Clave Afiliado Guardada"
+    override val affiliateKeySettings = "Clave de afiliado SumUp"
+    override val affiliateKeyLogOutToEdit = "Cierre sesión para cambiar la clave"
+    override val affiliateKeyEmpty = "Introduzca una clave de afiliado"
     override val reinitializing = "Reiniciando..."
     override val reinitialized = "SumUp reiniciado"
     override val tapAgainToReset = "Toca de nuevo para restablecer"
@@ -1829,6 +1847,9 @@ object ItalianStrings : Strings {
     override val notLoggedIn = "Non connesso a SumUp"
     override val locationRequired = "Posizione richiesta"
     override val affiliateKeySaved = "Chiave Affiliato Salvata"
+    override val affiliateKeySettings = "Chiave affiliato SumUp"
+    override val affiliateKeyLogOutToEdit = "Esci per modificare la chiave"
+    override val affiliateKeyEmpty = "Inserisci una chiave affiliato"
     override val reinitializing = "Reinizializzazione..."
     override val reinitialized = "SumUp reinizializzato"
     override val tapAgainToReset = "Tocca di nuovo per reimpostare"
@@ -2118,6 +2139,9 @@ object TurkishStrings : Strings {
     override val notLoggedIn = "SumUp'a giriş yapılmadı"
     override val locationRequired = "Konum gerekli"
     override val affiliateKeySaved = "Ortaklık Anahtarı Kaydedildi"
+    override val affiliateKeySettings = "SumUp ortaklık anahtarı"
+    override val affiliateKeyLogOutToEdit = "Anahtarı değiştirmek için oturumu kapatın"
+    override val affiliateKeyEmpty = "Bir ortaklık anahtarı girin"
     override val reinitializing = "Yeniden başlatılıyor..."
     override val reinitialized = "SumUp yeniden başlatıldı"
     override val tapAgainToReset = "Sıfırlamak için tekrar dokunun"
@@ -2407,6 +2431,9 @@ object ArabicStrings : Strings {
     override val notLoggedIn = "لم يتم تسجيل الدخول إلى SumUp"
     override val locationRequired = "الموقع مطلوب"
     override val affiliateKeySaved = "تم حفظ مفتاح الشريك"
+    override val affiliateKeySettings = "مفتاح الشريك SumUp"
+    override val affiliateKeyLogOutToEdit = "سجّل الخروج لتغيير المفتاح"
+    override val affiliateKeyEmpty = "أدخل مفتاح الشريك"
     override val reinitializing = "جارٍ إعادة التهيئة..."
     override val reinitialized = "تم إعادة تهيئة SumUp"
     override val tapAgainToReset = "اضغط مرة أخرى لإعادة التعيين"

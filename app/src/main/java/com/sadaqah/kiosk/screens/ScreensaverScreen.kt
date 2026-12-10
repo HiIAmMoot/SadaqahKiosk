@@ -24,7 +24,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
-import coil3.compose.rememberAsyncImagePainter
+import com.sadaqah.kiosk.ui.KioskLogo
 import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.rememberStrings
@@ -272,13 +272,11 @@ fun ScreensaverOverlay(settings: Settings, onDismiss: () -> Unit) {
         ) {
             if (hasLogo) {
                 val logoUri = remember(settings.logoUri) { settings.logoUri.toUri() }
-                Image(
-                    painter = rememberAsyncImagePainter(logoUri),
+                KioskLogo(
+                    uri = logoUri,
                     contentDescription = "Logo",
-                    modifier = Modifier
-                        .size((480f * scale).dp)
-                        .clip(RoundedCornerShape(20.dp)),
-                    contentScale = ContentScale.Fit
+                    size = (480f * scale).dp,
+                    modifier = Modifier.clip(RoundedCornerShape(20.dp))
                 )
             }
 
