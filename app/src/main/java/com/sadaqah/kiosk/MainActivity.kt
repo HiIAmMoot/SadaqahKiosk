@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.Manifest
+import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.annotation.SuppressLint
 import android.content.ComponentName
@@ -156,6 +157,12 @@ class MainActivity : FragmentActivity() {
     private var connectivityManager: ConnectivityManager? = null
     private var autoPinJob: Job? = null
     private var pairingUnpinJob: Job? = null
+    /** Reads Android's lock state back after a pin attempt; see [startAppPinning]. */
+    private var pinVerifyJob: Job? = null
+    /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
+    private var manualUnpinHold = false
+    /** Closes an interactive SumUp login screen left open; see [authenticate]. */
+    private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
     private var bluetoothReceiver: BroadcastReceiver? = null
     private var networkDismissJob: Job? = null
@@ -669,7 +676,7 @@ class MainActivity : FragmentActivity() {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
                 isBluetoothEnabled = state == BluetoothAdapter.STATE_ON
                 if (!isBluetoothEnabled) {
-                    autoPinJob?.cancel()
+                    // No autoPinJob cancel: Bluetooth off no longer blocks pinning.
                     bluetoothRecoveryManager.onBluetoothOff()
                 } else {
                     bluetoothRecoveryManager.onBluetoothOn()
@@ -706,6 +713,10 @@ class MainActivity : FragmentActivity() {
                             // line above — so a flush here cannot contend for the
                             // network with a live transaction.
                             flushTelemetry("screensaver")
+                            // Same as activateScreensaver(): ends a manual unpin
+                            // and catches a pin Android dropped.
+                            manualUnpinHold = false
+                            ensurePinned("screensaver")
                         }
 
                         // Inactivity bounce: after 5 min of no interaction on either
@@ -886,7 +897,7 @@ class MainActivity : FragmentActivity() {
                     setupStatusFromOffline = setupStatusFromOffline,
                     onExitSetupStatus = ::exitSetupStatus,
                     onUnpinApp = ::unpinApp,
-                    onPinApp = ::startAppPinning,
+                    onPinApp = ::pinAppByHand,
                     onReconnectWifi = ::startWifiReconnectFlow,
                     onEnableBluetooth = ::enableBluetooth,
                     onDisableBluetooth = ::disableBluetooth,
@@ -953,7 +964,15 @@ class MainActivity : FragmentActivity() {
         when (requestCode) {
             1 -> {
                 cancelSilentLoginWatchdog()
-                if (loginClosedForOutage) {
+                interactiveLoginTimeoutJob?.cancel()
+                interactiveLoginTimeoutJob = null
+                if (PinPolicy.isLoginTimeoutClose(closedBy)) {
+                    // Closed by our own 10-min timeout: nobody was logging in,
+                    // so this is no SumUp failure. Back to the kiosk, relock.
+                    Log.d("SumUpLogin", "Login screen closed after timeout — suppressing")
+                    stopPairingUnpin()
+                    scheduleAutoPinIfReady()
+                } else if (loginClosedForOutage) {
                     loginClosedForOutage = false
                     Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
                     stopPairingUnpin()
@@ -1126,20 +1145,85 @@ class MainActivity : FragmentActivity() {
         Log.e(tag, "$what - Code: $code, SumUp message: ${data?.getStringExtra(SumUpAPI.Response.MESSAGE)}")
     }
 
-    fun startAppPinning() {
-        if (!isPinned) {
-            startLockTask()
-            isPinned = true
-            Log.d("ScreenPin", "App pinned")
+    /** What Android says, not what [isPinned] remembers. See [PinPolicy]. */
+    private fun isLockTaskActive(): Boolean =
+        getSystemService(ActivityManager::class.java)?.lockTaskModeState !=
+            ActivityManager.LOCK_TASK_MODE_NONE
+
+    private fun pinInputs(systemLocked: Boolean) = PinPolicy.Inputs(
+        systemLocked = systemLocked,
+        pairingActive = pairingUnpinJob != null,
+        systemSettingsOpen = isReconnectingWifi,
+        updating = showUpdatingOverlay,
+        manualUnpinHold = manualUnpinHold,
+    )
+
+    /**
+     * Brings [isPinned] in line with Android and relocks when nothing is
+     * deliberately keeping the kiosk unpinned. Called at fixed moments (resume,
+     * screensaver, nightly, auto-pin timer, network back), not on a timer.
+     */
+    fun ensurePinned(reason: String) {
+        val locked = isLockTaskActive()
+        if (isPinned != locked) {
+            Log.w("ScreenPin", "Pin state desync fixed ($reason): button said $isPinned, Android says $locked")
+            isPinned = locked
+        }
+        if (PinPolicy.needsPin(pinInputs(locked))) {
+            Log.d("ScreenPin", "Relocking ($reason)")
+            startAppPinning()
         }
     }
 
-    fun stopAppPinning() {
-        if (isPinned) {
-            stopLockTask()
-            isPinned = false
-            Log.d("ScreenPin", "App unpinned")
+    /** The Pin button in settings: also ends a manual unpin. */
+    fun pinAppByHand() {
+        manualUnpinHold = false
+        startAppPinning()
+    }
+
+    fun startAppPinning() {
+        if (isLockTaskActive()) {
+            isPinned = true
+            return
         }
+        try {
+            startLockTask()
+        } catch (e: Exception) {
+            // Thrown when another task is in front. Not fatal: the verify
+            // below sees the kiosk still unlocked and schedules a retry.
+            Log.w("ScreenPin", "startLockTask failed: ${e.message}")
+        }
+        // Optimistic for the button; Android may still ignore the request
+        // (for example while a system panel is on top), so read it back.
+        isPinned = true
+        Log.d("ScreenPin", "App pinned")
+        pinVerifyJob?.cancel()
+        pinVerifyJob = lifecycleScope.launch {
+            delay(PinPolicy.PIN_VERIFY_DELAY_MS)
+            val locked = isLockTaskActive()
+            isPinned = locked
+            if (!locked && PinPolicy.shouldBePinned(pinInputs(locked))) {
+                Log.w("ScreenPin", "Pin request was ignored by Android; retrying via auto-pin")
+                scheduleAutoPinIfReady()
+            }
+        }
+    }
+
+    private fun stopLockTaskSafely() {
+        if (isLockTaskActive()) {
+            try {
+                stopLockTask()
+            } catch (e: Exception) {
+                Log.w("ScreenPin", "stopLockTask failed: ${e.message}")
+            }
+        }
+        isPinned = false
+    }
+
+    fun stopAppPinning() {
+        pinVerifyJob?.cancel()
+        stopLockTaskSafely()
+        Log.d("ScreenPin", "App unpinned")
     }
 
     fun startPairingUnpin() {
@@ -1150,9 +1234,8 @@ class MainActivity : FragmentActivity() {
         pairingUnpinJob = lifecycleScope.launch {
             while (true) {
                 delay(5000L)
-                if (isPinned) {
-                    stopLockTask()
-                    isPinned = false
+                if (isLockTaskActive()) {
+                    stopLockTaskSafely()
                     Log.d("ScreenPin", "Pairing unpin: forced unpin")
                 }
             }
@@ -1167,14 +1250,14 @@ class MainActivity : FragmentActivity() {
         Log.d("ScreenPin", "Pairing unpin stopped")
     }
 
+    /** Relocks a minute from now. Offline or Bluetooth off no longer blocks
+     *  it: an offline kiosk stays pinned too (owner, 2026-12-10). */
     fun scheduleAutoPinIfReady() {
-        if (!isNetworkAvailable || !isBluetoothEnabled || isPinned || isConnectingCardReader) return
+        if (isLockTaskActive() || isConnectingCardReader) return
         autoPinJob?.cancel()
         autoPinJob = lifecycleScope.launch {
             delay(60_000L)
-            if (isNetworkAvailable && isBluetoothEnabled && !isPinned) {
-                startAppPinning()
-            }
+            ensurePinned("auto")
         }
         Log.d("ScreenPin", "Auto-pin scheduled in 60s")
     }
@@ -1189,7 +1272,7 @@ class MainActivity : FragmentActivity() {
             delay(120_000L)
             if (isReconnectingWifi) {
                 isReconnectingWifi = false
-                startAppPinning()
+                ensurePinned("settings timeout")
             }
         }
         Log.d("ScreenPin", "Opened system settings — 2min re-pin timeout started")
@@ -1309,7 +1392,10 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** The Unpin button in settings. Holds until the screensaver starts,
+     *  which relocks (owner, 2026-12-10). */
     fun unpinApp() {
+        manualUnpinHold = true
         autoPinJob?.cancel()
         stopAppPinning()
     }
@@ -1327,6 +1413,10 @@ class MainActivity : FragmentActivity() {
         if (isConnectingCardReader) syntheticCloseReader = "screensaver"
         finishActivity(2)
         disconnectCardReader()
+        // Nobody is working on the kiosk any more: a manual unpin ends here,
+        // and this is the regular moment to catch a pin Android dropped.
+        manualUnpinHold = false
+        ensurePinned("screensaver")
         // Same reasoning as the idle path: the reader is released, so this is a
         // safe moment. Not funnelled through a shared helper with that site —
         // one lives inside a composition-scoped LaunchedEffect and this is an
@@ -1416,6 +1506,21 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        interactiveLoginTimeoutJob?.cancel()
+        if (!silent) {
+            // An open login screen keeps the kiosk unpinned (pairing unpin);
+            // close it if it is left, like the card reader page's timeout.
+            // The result handler treats this close as neither success nor
+            // failure (PinPolicy.isLoginTimeoutClose).
+            interactiveLoginTimeoutJob = lifecycleScope.launch {
+                delay(PinPolicy.LOGIN_SCREEN_TIMEOUT_MS)
+                if (loginInFlight) {
+                    Log.d("SumUpLogin", "Login screen left open for 10 min — closing")
+                    syntheticCloseLogin = PinPolicy.LOGIN_TIMEOUT_LABEL
+                    finishActivity(1)
+                }
+            }
+        }
         if (silent) {
             // Reinit / scheduled refresh: keep pinning, rely on cached SumUp credentials
             // for a transparent re-auth behind the maintenance screen. Whitelisted SumUp
@@ -1524,6 +1629,12 @@ class MainActivity : FragmentActivity() {
         dailyMaintenanceJob = lifecycleScope.launch {
             while (isActive) {
                 delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis()))
+
+                // A kiosk that sat in its screensaver all evening gets its pin
+                // checked here at least once a day. Nobody unpins by hand to
+                // keep it open overnight, so a forgotten manual unpin ends too.
+                manualUnpinHold = false
+                ensurePinned("nightly")
 
                 Log.d("SumUpDebug", "Scheduled reinit at 2am")
                 // Guarded, unlike before: this used to sit outside any try, which
@@ -1707,10 +1818,14 @@ class MainActivity : FragmentActivity() {
         if (isReconnectingWifi) {
             isReconnectingWifi = false
             wifiReconnectJob?.cancel()
-            if (isNetworkAvailable && isBluetoothEnabled) {
-                startAppPinning()
-            }
         }
+        // Back in front (from a settings panel, SumUp, or the screen waking):
+        // the moment a dropped pin can actually be restored. Skipped while
+        // provisioning, which relaunches the app itself, and while a delayed
+        // auto-pin is pending: SumUp's results arrive just before this
+        // onResume and deliberately schedule the relock a minute out (SumUp
+        // may chain into its next screen), and boot does the same.
+        if (!provisioningInFlight && autoPinJob?.isActive != true) ensurePinned("resume")
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1759,13 +1874,13 @@ class MainActivity : FragmentActivity() {
                             isReconnectingWifi = false
                             wifiReconnectJob?.cancel()
                             delay(2000L)
-                            startAppPinning()
+                            ensurePinned("network back")
                         } else {
                             scheduleAutoPinIfReady()
                         }
                         handleNetworkRestored()
                     } else {
-                        autoPinJob?.cancel()
+                        // No autoPinJob cancel: an offline kiosk stays pinned too.
                         handleNetworkLost()
                         startWifiCyclingWhileOffline()
                         startSavedNetworkFallback()
@@ -2471,6 +2586,8 @@ class MainActivity : FragmentActivity() {
         bluetoothReceiver?.let { unregisterReceiver(it) }
         autoPinJob?.cancel()
         pairingUnpinJob?.cancel()
+        pinVerifyJob?.cancel()
+        interactiveLoginTimeoutJob?.cancel()
         wifiReconnectJob?.cancel()
         networkDismissJob?.cancel()
         restartCountResetJob?.cancel()
@@ -3237,12 +3354,10 @@ class MainActivity : FragmentActivity() {
         autoPinJob?.cancel()
         pairingUnpinJob?.cancel()
         pairingUnpinJob = null
-        if (isPinned) {
-            try { stopLockTask() } catch (e: Exception) {
-                Log.w("UpdatePrep", "stopLockTask failed: ${e.message}")
-            }
-            isPinned = false
-        }
+        pinVerifyJob?.cancel()
+        // By Android's state, not isPinned: a desynced flag must not leave a
+        // live lock task blocking MY_PACKAGE_REPLACED's relaunch.
+        stopLockTaskSafely()
         showSystemBars()
     }
 
