@@ -13,6 +13,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.Manifest
+import android.app.ActivityManager
 import android.app.admin.DevicePolicyManager
 import android.annotation.SuppressLint
 import android.content.ComponentName
@@ -70,7 +71,7 @@ import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
 import com.sumup.merchant.reader.api.SumUpPayment
 import com.sumup.merchant.reader.ReaderModuleCoreState
-import com.sumup.merchant.reader.api.SumUpState
+import com.sumup.reader.sdk.api.SumUpState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -156,6 +157,12 @@ class MainActivity : FragmentActivity() {
     private var connectivityManager: ConnectivityManager? = null
     private var autoPinJob: Job? = null
     private var pairingUnpinJob: Job? = null
+    /** Reads Android's lock state back after a pin attempt; see [startAppPinning]. */
+    private var pinVerifyJob: Job? = null
+    /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
+    private var manualUnpinHold = false
+    /** Closes an interactive SumUp login screen left open; see [authenticate]. */
+    private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
     private var bluetoothReceiver: BroadcastReceiver? = null
     private var networkDismissJob: Job? = null
@@ -280,6 +287,8 @@ class MainActivity : FragmentActivity() {
     var settings: Settings by mutableStateOf(Settings())
     var isLoggedIn by mutableStateOf(false)
     var affiliateKey by mutableStateOf("")
+    /** The key stored in prefs ("affiliate_key"), not the text being typed; drives AffiliateKeyRules. */
+    var savedAffiliateKey by mutableStateOf("")
     var isEditingSettings by mutableStateOf(false)
     var isPickingColor by mutableStateOf(false)
     var colorLabel by mutableStateOf("")
@@ -301,6 +310,7 @@ class MainActivity : FragmentActivity() {
     var isConnectingCardReader by mutableStateOf(false)
     var showSetupStatus by mutableStateOf(false)
     var showDonationHistory by mutableStateOf(false)
+    var showAffiliateKeySettings by mutableStateOf(false)
     var showAnalyticsSettings by mutableStateOf(false)
     // Null means "no disclosure to show" — set only from onShowAnalyticsSettings's
     // exit branch (consuming disclosurePendingUrl) or from the explicit reopen row,
@@ -431,6 +441,13 @@ class MainActivity : FragmentActivity() {
         // authenticate() carries the same guard internally and was reading the
         // same unloaded value, so neither layer caught it.
         var loginAfterFirstFrame = false
+        savedAffiliateKey = prefs.getString("affiliate_key", null).orEmpty()
+        // Loaded in test mode too: switching test mode off later lands on a login
+        // screen that hides the field, so the key must already be in place.
+        if (savedAffiliateKey.isNotEmpty()) {
+            affiliateKey = savedAffiliateKey
+            CrashContext.affiliateKey = affiliateKey
+        }
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -659,7 +676,7 @@ class MainActivity : FragmentActivity() {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
                 isBluetoothEnabled = state == BluetoothAdapter.STATE_ON
                 if (!isBluetoothEnabled) {
-                    autoPinJob?.cancel()
+                    // No autoPinJob cancel: Bluetooth off no longer blocks pinning.
                     bluetoothRecoveryManager.onBluetoothOff()
                 } else {
                     bluetoothRecoveryManager.onBluetoothOn()
@@ -696,6 +713,10 @@ class MainActivity : FragmentActivity() {
                             // line above — so a flush here cannot contend for the
                             // network with a live transaction.
                             flushTelemetry("screensaver")
+                            // Same as activateScreensaver(): ends a manual unpin
+                            // and catches a pin Android dropped.
+                            manualUnpinHold = false
+                            ensurePinned("screensaver")
                         }
 
                         // Inactivity bounce: after 5 min of no interaction on either
@@ -713,6 +734,7 @@ class MainActivity : FragmentActivity() {
                             showSetupStatus = false
                             setupStatusFromOffline = false
                             showDonationHistory = false
+                            showAffiliateKeySettings = false
                             closeAnalyticsSettings()
                             // A stale disclosure or a stale arm-to-show-it must not
                             // survive this — the trigger is a save during a real
@@ -745,7 +767,11 @@ class MainActivity : FragmentActivity() {
                     affiliateKey = affiliateKey,
                     onAffiliateKeyChange = { affiliateKey = it; CrashContext.affiliateKey = affiliateKey },
                     onLogin = { },
-                    authenticate = { authenticate(affiliateKey) },
+                    authenticate = {
+                        affiliateKey = AffiliateKeyRules.loginKey(savedAffiliateKey, affiliateKey)
+                        CrashContext.affiliateKey = affiliateKey
+                        authenticate(affiliateKey)
+                    },
                     connectCardReader = { connectCardReader() },
                     makePayment = { amount -> makePayment(amount) },
                     settings = settings,
@@ -780,6 +806,10 @@ class MainActivity : FragmentActivity() {
                     onShowSetupStatus = { showSetupStatus = it },
                     showDonationHistory = showDonationHistory,
                     onShowDonationHistory = { showDonationHistory = it },
+                    showAffiliateKeySettings = showAffiliateKeySettings,
+                    onShowAffiliateKeySettings = { showAffiliateKeySettings = it },
+                    savedAffiliateKey = savedAffiliateKey,
+                    onSaveAffiliateKey = { saveAffiliateKey(it) },
                     donationHistory = donationHistory,
                     showAnalyticsSettings = showAnalyticsSettings,
                     onShowAnalyticsSettings = { opening ->
@@ -867,7 +897,7 @@ class MainActivity : FragmentActivity() {
                     setupStatusFromOffline = setupStatusFromOffline,
                     onExitSetupStatus = ::exitSetupStatus,
                     onUnpinApp = ::unpinApp,
-                    onPinApp = ::startAppPinning,
+                    onPinApp = ::pinAppByHand,
                     onReconnectWifi = ::startWifiReconnectFlow,
                     onEnableBluetooth = ::enableBluetooth,
                     onDisableBluetooth = ::disableBluetooth,
@@ -934,7 +964,23 @@ class MainActivity : FragmentActivity() {
         when (requestCode) {
             1 -> {
                 cancelSilentLoginWatchdog()
-                if (loginClosedForOutage) {
+                interactiveLoginTimeoutJob?.cancel()
+                interactiveLoginTimeoutJob = null
+                val loginSucceeded = LoginResult.isLoggedIn(
+                    resultCode,
+                    data != null,
+                    data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                )
+                if (PinPolicy.isLoginTimeoutClose(closedBy, loginSucceeded)) {
+                    // Closed by our own 10-min timeout: nobody was logging in,
+                    // so this is no SumUp failure. Back to the kiosk, relock.
+                    Log.d("SumUpLogin", "Login screen closed after timeout — suppressing")
+                    // This close settles any outage close racing it too; a stale
+                    // flag would swallow the next real login.
+                    loginClosedForOutage = false
+                    stopPairingUnpin()
+                    scheduleAutoPinIfReady()
+                } else if (loginClosedForOutage) {
                     loginClosedForOutage = false
                     Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
                     stopPairingUnpin()
@@ -943,9 +989,15 @@ class MainActivity : FragmentActivity() {
                     Log.d("SumUpLogin", "Login result while offline — suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
-                } else if (resultCode == 1 && data != null) {
+                } else if (LoginResult.isLoggedIn(
+                        resultCode,
+                        data != null,
+                        data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    )
+                ) {
                     Toast.makeText(this, strings.logInSuccessful, Toast.LENGTH_SHORT).show()
                     prefs.edit() { putString("affiliate_key", affiliateKey) }
+                    savedAffiliateKey = affiliateKey
                     isLoggedIn = true
                     autoLoginPending = false
                     // Not clearCounters(): a successful login only proves the
@@ -959,6 +1011,13 @@ class MainActivity : FragmentActivity() {
                     if (firstLogIn) {
                         connectCardReader()
                         firstLogIn = false
+                        // connectCardReader() returns early (Bluetooth off,
+                        // offline) without opening the reader page that would
+                        // otherwise end this login's pairing unpin.
+                        if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                            stopPairingUnpin()
+                            scheduleAutoPinIfReady()
+                        }
                     } else {
                         stopPairingUnpin()
                         scheduleAutoPinIfReady()
@@ -989,7 +1048,7 @@ class MainActivity : FragmentActivity() {
             2 -> {
                 cardReaderPageTimeoutJob?.cancel()
                 val readerConnected = try {
-                    ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                    SumUpAPI.isCardReaderConnected()
                 } catch (e: Exception) { false }
                 isConnectingCardReader = false
                 stopPairingUnpin()
@@ -1072,7 +1131,7 @@ class MainActivity : FragmentActivity() {
                     // reads false in steady state and would fire on every declined card. Ask the
                     // SDK directly, same call as the poll and the code-2 arm above.
                     val readerPresent = try {
-                        ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                        SumUpAPI.isCardReaderConnected()
                     } catch (t: Throwable) { false }
                     if (!readerPresent) {
                         reportDiagnostic(DiagnosticKind.CHECKOUT_NO_READER, detail = {
@@ -1101,20 +1160,87 @@ class MainActivity : FragmentActivity() {
         Log.e(tag, "$what - Code: $code, SumUp message: ${data?.getStringExtra(SumUpAPI.Response.MESSAGE)}")
     }
 
-    fun startAppPinning() {
-        if (!isPinned) {
-            startLockTask()
-            isPinned = true
-            Log.d("ScreenPin", "App pinned")
+    /** What Android says, not what [isPinned] remembers. See [PinPolicy]. */
+    private fun isLockTaskActive(): Boolean =
+        getSystemService(ActivityManager::class.java)?.lockTaskModeState !=
+            ActivityManager.LOCK_TASK_MODE_NONE
+
+    private fun pinInputs(systemLocked: Boolean) = PinPolicy.Inputs(
+        systemLocked = systemLocked,
+        pairingActive = pairingUnpinJob != null,
+        systemSettingsOpen = isReconnectingWifi,
+        updating = showUpdatingOverlay,
+        manualUnpinHold = manualUnpinHold,
+    )
+
+    /**
+     * Brings [isPinned] in line with Android and relocks when nothing is
+     * deliberately keeping the kiosk unpinned. Called at fixed moments (resume,
+     * screensaver, nightly, auto-pin timer, network back), not on a timer.
+     */
+    fun ensurePinned(reason: String) {
+        val locked = isLockTaskActive()
+        if (isPinned != locked) {
+            Log.w("ScreenPin", "Pin state desync fixed ($reason): button said $isPinned, Android says $locked")
+            isPinned = locked
+        }
+        if (PinPolicy.needsPin(pinInputs(locked))) {
+            Log.d("ScreenPin", "Relocking ($reason)")
+            startAppPinning()
         }
     }
 
-    fun stopAppPinning() {
-        if (isPinned) {
-            stopLockTask()
-            isPinned = false
-            Log.d("ScreenPin", "App unpinned")
+    /** The Pin button in settings: also ends a manual unpin. */
+    fun pinAppByHand() {
+        manualUnpinHold = false
+        startAppPinning()
+    }
+
+    fun startAppPinning() {
+        if (isLockTaskActive()) {
+            isPinned = true
+            return
         }
+        try {
+            startLockTask()
+        } catch (e: Exception) {
+            // Thrown when another task is in front. Not fatal: the verify
+            // below sees the kiosk still unlocked and schedules a retry.
+            Log.w("ScreenPin", "startLockTask failed: ${e.message}")
+        }
+        // Optimistic for the button; Android may still ignore the request
+        // (for example while a system panel is on top), so read it back.
+        isPinned = true
+        Log.d("ScreenPin", "App pinned")
+        pinVerifyJob?.cancel()
+        pinVerifyJob = lifecycleScope.launch {
+            delay(PinPolicy.PIN_VERIFY_DELAY_MS)
+            val locked = isLockTaskActive()
+            isPinned = locked
+            val permitted = getSystemService(DevicePolicyManager::class.java)
+                ?.isLockTaskPermitted(packageName) == true
+            if (!locked && PinPolicy.retryIgnoredPin(permitted, PinPolicy.shouldBePinned(pinInputs(locked)))) {
+                Log.w("ScreenPin", "Pin request was ignored by Android; retrying via auto-pin")
+                scheduleAutoPinIfReady()
+            }
+        }
+    }
+
+    private fun stopLockTaskSafely() {
+        if (isLockTaskActive()) {
+            try {
+                stopLockTask()
+            } catch (e: Exception) {
+                Log.w("ScreenPin", "stopLockTask failed: ${e.message}")
+            }
+        }
+        isPinned = false
+    }
+
+    fun stopAppPinning() {
+        pinVerifyJob?.cancel()
+        stopLockTaskSafely()
+        Log.d("ScreenPin", "App unpinned")
     }
 
     fun startPairingUnpin() {
@@ -1125,9 +1251,8 @@ class MainActivity : FragmentActivity() {
         pairingUnpinJob = lifecycleScope.launch {
             while (true) {
                 delay(5000L)
-                if (isPinned) {
-                    stopLockTask()
-                    isPinned = false
+                if (isLockTaskActive()) {
+                    stopLockTaskSafely()
                     Log.d("ScreenPin", "Pairing unpin: forced unpin")
                 }
             }
@@ -1142,14 +1267,14 @@ class MainActivity : FragmentActivity() {
         Log.d("ScreenPin", "Pairing unpin stopped")
     }
 
+    /** Relocks a minute from now. Offline or Bluetooth off no longer blocks
+     *  it: an offline kiosk stays pinned too (owner, 2026-12-10). */
     fun scheduleAutoPinIfReady() {
-        if (!isNetworkAvailable || !isBluetoothEnabled || isPinned || isConnectingCardReader) return
+        if (isLockTaskActive() || isConnectingCardReader) return
         autoPinJob?.cancel()
         autoPinJob = lifecycleScope.launch {
             delay(60_000L)
-            if (isNetworkAvailable && isBluetoothEnabled && !isPinned) {
-                startAppPinning()
-            }
+            ensurePinned("auto")
         }
         Log.d("ScreenPin", "Auto-pin scheduled in 60s")
     }
@@ -1164,7 +1289,7 @@ class MainActivity : FragmentActivity() {
             delay(120_000L)
             if (isReconnectingWifi) {
                 isReconnectingWifi = false
-                startAppPinning()
+                ensurePinned("settings timeout")
             }
         }
         Log.d("ScreenPin", "Opened system settings — 2min re-pin timeout started")
@@ -1175,7 +1300,7 @@ class MainActivity : FragmentActivity() {
             delay(500)
             if (!isConnectingCardReader) return@launch
             val sdkConnected = try {
-                ReaderModuleCoreState.Instance()?.mReaderCoreManager?.isCardReaderConnected() == true
+                SumUpAPI.isCardReaderConnected()
             } catch (e: Exception) { false }
             val gattNow = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
                 checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) == PackageManager.PERMISSION_GRANTED
@@ -1284,13 +1409,18 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** The Unpin button in settings. Holds until the screensaver starts,
+     *  which relocks (owner, 2026-12-10). */
     fun unpinApp() {
+        manualUnpinHold = true
         autoPinJob?.cancel()
         stopAppPinning()
     }
 
     fun activateScreensaver() {
         isEditingSettings = false
+        // The key screen holds a half-typed key; don't reopen it with the next settings visit.
+        showAffiliateKeySettings = false
         // Same reasoning as the inactivity bounce: leaving the settings stack
         // here is not a dismissal, so a disclosure (or an armed-but-unshown one)
         // must not linger to surface on whatever settings screen is opened next.
@@ -1300,6 +1430,10 @@ class MainActivity : FragmentActivity() {
         if (isConnectingCardReader) syntheticCloseReader = "screensaver"
         finishActivity(2)
         disconnectCardReader()
+        // Nobody is working on the kiosk any more: a manual unpin ends here,
+        // and this is the regular moment to catch a pin Android dropped.
+        manualUnpinHold = false
+        ensurePinned("screensaver")
         // Same reasoning as the idle path: the reader is released, so this is a
         // safe moment. Not funnelled through a shared helper with that site —
         // one lives inside a composition-scoped LaunchedEffect and this is an
@@ -1309,7 +1443,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun disconnectCardReader() {
-        ReaderModuleCoreState.Instance()?.mReaderCoreManager?.let { rm ->
+        ReaderModuleCoreState.Instance()?.daggerHandler?.sumUpHelperComponent?.getReaderCoreManager()?.let { rm ->
             Log.d("CardReader", "Disconnecting card reader")
             rm.disconnect()
         }
@@ -1389,6 +1523,21 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        interactiveLoginTimeoutJob?.cancel()
+        if (!silent) {
+            // An open login screen keeps the kiosk unpinned (pairing unpin);
+            // close it if it is left, like the card reader page's timeout.
+            // The result handler treats this close as neither success nor
+            // failure (PinPolicy.isLoginTimeoutClose).
+            interactiveLoginTimeoutJob = lifecycleScope.launch {
+                delay(PinPolicy.LOGIN_SCREEN_TIMEOUT_MS)
+                if (loginInFlight) {
+                    Log.d("SumUpLogin", "Login screen left open for 10 min — closing")
+                    syntheticCloseLogin = PinPolicy.LOGIN_TIMEOUT_LABEL
+                    finishActivity(1)
+                }
+            }
+        }
         if (silent) {
             // Reinit / scheduled refresh: keep pinning, rely on cached SumUp credentials
             // for a transparent re-auth behind the maintenance screen. Whitelisted SumUp
@@ -1497,6 +1646,12 @@ class MainActivity : FragmentActivity() {
         dailyMaintenanceJob = lifecycleScope.launch {
             while (isActive) {
                 delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis()))
+
+                // A kiosk that sat in its screensaver all evening gets its pin
+                // checked here at least once a day. Nobody unpins by hand to
+                // keep it open overnight, so a forgotten manual unpin ends too.
+                manualUnpinHold = false
+                ensurePinned("nightly")
 
                 Log.d("SumUpDebug", "Scheduled reinit at 2am")
                 // Guarded, unlike before: this used to sit outside any try, which
@@ -1680,10 +1835,14 @@ class MainActivity : FragmentActivity() {
         if (isReconnectingWifi) {
             isReconnectingWifi = false
             wifiReconnectJob?.cancel()
-            if (isNetworkAvailable && isBluetoothEnabled) {
-                startAppPinning()
-            }
         }
+        // Back in front (from a settings panel, SumUp, or the screen waking):
+        // the moment a dropped pin can actually be restored. Skipped while
+        // provisioning, which relaunches the app itself, and while a delayed
+        // auto-pin is pending: SumUp's results arrive just before this
+        // onResume and deliberately schedule the relock a minute out (SumUp
+        // may chain into its next screen), and boot does the same.
+        if (!provisioningInFlight && autoPinJob?.isActive != true) ensurePinned("resume")
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1732,13 +1891,13 @@ class MainActivity : FragmentActivity() {
                             isReconnectingWifi = false
                             wifiReconnectJob?.cancel()
                             delay(2000L)
-                            startAppPinning()
+                            ensurePinned("network back")
                         } else {
                             scheduleAutoPinIfReady()
                         }
                         handleNetworkRestored()
                     } else {
-                        autoPinJob?.cancel()
+                        // No autoPinJob cancel: an offline kiosk stays pinned too.
                         handleNetworkLost()
                         startWifiCyclingWhileOffline()
                         startSavedNetworkFallback()
@@ -2444,6 +2603,8 @@ class MainActivity : FragmentActivity() {
         bluetoothReceiver?.let { unregisterReceiver(it) }
         autoPinJob?.cancel()
         pairingUnpinJob?.cancel()
+        pinVerifyJob?.cancel()
+        interactiveLoginTimeoutJob?.cancel()
         wifiReconnectJob?.cancel()
         networkDismissJob?.cancel()
         restartCountResetJob?.cancel()
@@ -2496,6 +2657,7 @@ class MainActivity : FragmentActivity() {
             showSetupStatus = false
             setupStatusFromOffline = false
             showDonationHistory = false
+            showAffiliateKeySettings = false
             closeAnalyticsSettings()
             // Load-bearing, not just consistent with the other two teardown
             // sites (the inactivity bounce, and activateScreensaver()):
@@ -2569,6 +2731,7 @@ class MainActivity : FragmentActivity() {
         result.secrets[SettingsExportFile.KEY_AFFILIATE]?.takeIf { it.isNotBlank() }?.let { key ->
             affiliateKey = key
             prefs.edit { putString("affiliate_key", key) }
+            savedAffiliateKey = key
             // A stale key here disarms the crash handler's exact-match scrub
             // for exactly the key that was just imported.
             CrashContext.affiliateKey = key
@@ -3208,12 +3371,10 @@ class MainActivity : FragmentActivity() {
         autoPinJob?.cancel()
         pairingUnpinJob?.cancel()
         pairingUnpinJob = null
-        if (isPinned) {
-            try { stopLockTask() } catch (e: Exception) {
-                Log.w("UpdatePrep", "stopLockTask failed: ${e.message}")
-            }
-            isPinned = false
-        }
+        pinVerifyJob?.cancel()
+        // By Android's state, not isPinned: a desynced flag must not leave a
+        // live lock task blocking MY_PACKAGE_REPLACED's relaunch.
+        stopLockTaskSafely()
         showSystemBars()
     }
 
@@ -3318,6 +3479,28 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /**
+     * @notice Saves an affiliate key typed on the settings screen.
+     * @dev Refused while logged in (AffiliateKeyRules.canEdit): the screen already
+     *  shows the key read-only then, this guards a stale tap. Login stays a separate
+     *  step on the login screen, as the owner decided.
+     */
+    fun saveAffiliateKey(input: String) {
+        if (!AffiliateKeyRules.canEdit(isLoggedIn)) return
+        val strings = TranslationManager.currentStrings()
+        val key = AffiliateKeyRules.normalise(input)
+        if (key == null) {
+            Toast.makeText(this, strings.affiliateKeyEmpty, Toast.LENGTH_SHORT).show()
+            return
+        }
+        affiliateKey = key
+        savedAffiliateKey = key
+        prefs.edit { putString("affiliate_key", key) }
+        CrashContext.affiliateKey = key
+        Toast.makeText(this, strings.affiliateKeySaved, Toast.LENGTH_SHORT).show()
+        showAffiliateKeySettings = false
+    }
+
     fun logout() {
         // Clear SumUp's cached email/password but keep the affiliate key —
         // operators almost always log back in under the same merchant, so
@@ -3390,6 +3573,10 @@ fun AppUI(
     showSetupStatus: Boolean,
     showDonationHistory: Boolean,
     onShowDonationHistory: (Boolean) -> Unit,
+    showAffiliateKeySettings: Boolean,
+    onShowAffiliateKeySettings: (Boolean) -> Unit,
+    savedAffiliateKey: String,
+    onSaveAffiliateKey: (String) -> Unit,
     donationHistory: DonationHistory,
     showAnalyticsSettings: Boolean,
     onShowAnalyticsSettings: (Boolean) -> Unit,
@@ -3480,6 +3667,13 @@ fun AppUI(
                 strings = rememberStrings(),
                 onDismiss = onDismissDisclosure
             )
+            showAffiliateKeySettings -> AffiliateKeyScreen(
+                settings = settings,
+                savedKey = savedAffiliateKey,
+                isLoggedIn = isLoggedIn,
+                onSave = onSaveAffiliateKey,
+                onBack = { onShowAffiliateKeySettings(false) }
+            )
             showAnalyticsSettings -> AnalyticsSettingsScreen(
                 view = analyticsView,
                 settings = settings,
@@ -3535,6 +3729,7 @@ fun AppUI(
                 onPinApp = onPinApp,
                 onShowSetupStatus = { onShowSetupStatus(true) },
                 onShowDonationHistory = { onShowDonationHistory(true) },
+                onShowAffiliateKeySettings = { onShowAffiliateKeySettings(true) },
                 onShowAnalyticsSettings = { onShowAnalyticsSettings(true) },
                 onActivateScreensaver = onActivateScreensaver,
                 onTestModeChange = onTestModeChange,
@@ -3559,6 +3754,7 @@ fun AppUI(
     } else if (!isLoggedIn) {
         AffiliateLoginScreen(
             affiliateKey = affiliateKey,
+            showKeyField = AffiliateKeyRules.showKeyField(savedAffiliateKey),
             onKeyChange = onAffiliateKeyChange,
             onLogin = onLogin,
             authenticate = authenticate,

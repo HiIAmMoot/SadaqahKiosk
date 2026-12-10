@@ -167,4 +167,19 @@ class TranslationsTest {
             }
         }
     }
+
+    /** The affiliate key settings screen ships in every language, with the approved nl/en wording. */
+    @Test
+    fun `every language defines the affiliate key texts`() {
+        Language.entries.forEach { language ->
+            val s = TranslationManager.stringsFor(language)
+            listOf(s.affiliateKeySettings, s.affiliateKeyLogOutToEdit, s.affiliateKeyEmpty).forEachIndexed { i, v ->
+                assertTrue("${language.code} affiliate key text $i is blank", v.isNotBlank())
+            }
+        }
+        assertEquals("SumUp affiliate key", EnglishStrings.affiliateKeySettings)
+        assertEquals("Log out to change the key", EnglishStrings.affiliateKeyLogOutToEdit)
+        assertEquals("SumUp affiliate key", DutchStrings.affiliateKeySettings)
+        assertEquals("Log uit om de key te wijzigen", DutchStrings.affiliateKeyLogOutToEdit)
+    }
 }

@@ -23,7 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
-import coil3.compose.rememberAsyncImagePainter
+import com.sadaqah.kiosk.ui.KioskLogo
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.R
 import com.sadaqah.kiosk.rememberStrings
@@ -33,6 +33,7 @@ import com.sadaqah.kiosk.responsiveSp
 @Composable
 fun AffiliateLoginScreen(
     affiliateKey: String,
+    showKeyField: Boolean,
     onKeyChange: (String) -> Unit,
     onLogin: () -> Unit,
     authenticate: (String) -> Unit,
@@ -101,7 +102,11 @@ fun AffiliateLoginScreen(
 
             Spacer(modifier = Modifier.height(responsiveDp(200.dp)))
             val fieldHeight = responsiveDp(70.dp).coerceAtLeast(56.dp)
-            Box(
+            // A saved key is not shown here (AffiliateKeyRules): it is edited in
+            // settings. The empty slot keeps LOG IN where operators expect it.
+            if (!showKeyField) {
+                Spacer(modifier = Modifier.height(fieldHeight))
+            } else Box(
                 modifier = Modifier
                     .height(fieldHeight)
                     .fillMaxWidth()
@@ -179,13 +184,11 @@ fun AffiliateLoginScreen(
                 val logoUri = remember(settings.logoUri) {
                     settings.logoUri.toUri()
                 }
-                Image(
-                    painter = rememberAsyncImagePainter(logoUri),
+                KioskLogo(
+                    uri = logoUri,
                     contentDescription = strings.logoImage,
-                    modifier = Modifier
-                        .size(responsiveDp(400.dp))
-                        .clip(RoundedCornerShape(responsiveDp(12.dp))),
-                    contentScale = ContentScale.Crop
+                    size = responsiveDp(400.dp),
+                    modifier = Modifier.clip(RoundedCornerShape(responsiveDp(12.dp)))
                 )
             }
             else {
