@@ -19,10 +19,13 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
+import com.sadaqah.kiosk.ui.FitLines
 import com.sadaqah.kiosk.ui.KioskLogo
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.R
@@ -40,7 +43,8 @@ fun AffiliateLoginScreen(
     connectCardReader: () -> Unit,
     onSettingsClick: () -> Unit,
     settings: Settings,
-    versionLabel: String = ""
+    versionLabel: String = "",
+    onWelcomeTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
     val context = LocalContext.current
     val strings = rememberStrings()
@@ -91,13 +95,17 @@ fun AffiliateLoginScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Spacer(modifier = Modifier.height(responsiveDp(80.dp)))
-            Text(
-                text = strings.welcome,
-                color = Color(settings.buttonBorderColor),
-                fontSize = responsiveSp(80.0),
-                lineHeight = responsiveSp(80.0),
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center,
+            // One line in every language: shrinks only when the word is wider than the column.
+            FitLines(
+                lines = listOf(strings.welcome),
+                style = TextStyle(
+                    color = Color(settings.buttonBorderColor),
+                    fontSize = responsiveSp(80.0),
+                    lineHeight = responsiveSp(80.0),
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.fillMaxWidth(),
+                onLineLayout = { _, result -> onWelcomeTextLayout(result) },
             )
 
             Spacer(modifier = Modifier.height(responsiveDp(200.dp)))
