@@ -115,6 +115,12 @@ class TranslationsTest {
         assertEquals("it cardReaderTimeout", "Il lettore non risponde. Verifica che sia acceso e vicino.", it.cardReaderTimeout)
         assertTrue("it disclosureOffBody new fragment", it.disclosureOffBody.contains("di un ripristino di una versione precedente"))
         assertFalse("it disclosureOffBody old fragment", it.disclosureOffBody.contains("di un rollback"))
+        // Italian review 2026-12-10: plural welcome, and labels that had the wrong meaning.
+        assertEquals("it welcome", "BENVENUTI", it.welcome)
+        assertEquals("it tfAllTime", "Da sempre", it.tfAllTime)
+        assertEquals("it logOut", "Esci", it.logOut)
+        assertEquals("it frequencyCountHeader", "Numero", it.frequencyCountHeader)
+        assertEquals("it confirmDowngradeMessage", "Questa versione verrà installata alla prossima manutenzione.", it.confirmDowngradeMessage)
 
         val tr = TranslationManager.stringsFor(Language.TURKISH)
         assertEquals("tr chooseAmount", "TUTAR SEÇİN", tr.chooseAmount)
