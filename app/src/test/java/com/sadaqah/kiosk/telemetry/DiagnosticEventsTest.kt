@@ -860,4 +860,10 @@ class DiagnosticEventsTest {
             enabled.copy(kioskName = "Hal $key"), appVersion, atMs, key)))
         assertEquals("Hal [redacted]", row["detail"].asJsonObject["name"].asString)
     }
+
+    @Test fun leadingWhitespaceDoesNotCountTowardTheCap() {
+        val name = "   " + "Zaal ".repeat(60)
+        val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = name), appVersion, atMs, null)))
+        assertEquals("Zaal ".repeat(40).trimEnd(), row["detail"].asJsonObject["name"].asString)
+    }
 }
