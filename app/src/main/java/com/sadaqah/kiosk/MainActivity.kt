@@ -3041,9 +3041,13 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             try {
                 withContext(telemetryFlushDispatcher) {
-                    TelemetryTeardown.clearEverything(telemetryCredentials, telemetryOutbox, telemetryStatusStore)
-                    // The outbox that held the queued name is gone.
-                    KioskNameTelemetry.reporter.forget()
+                    try {
+                        TelemetryTeardown.clearEverything(telemetryCredentials, telemetryOutbox, telemetryStatusStore)
+                    } finally {
+                        // The outbox that held the queued name may already be emptied
+                        // when clearEverything throws; drop the in-memory name regardless.
+                        KioskNameTelemetry.reporter.forget()
+                    }
                 }
             } catch (c: CancellationException) {
                 throw c
