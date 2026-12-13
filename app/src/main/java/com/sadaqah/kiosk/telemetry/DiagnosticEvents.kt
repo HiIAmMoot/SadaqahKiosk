@@ -191,6 +191,62 @@ object DiagnosticEvents {
         )
     }
 
+    /** Longest kiosk name reported, in Unicode code points. */
+    const val KIOSK_NAME_MAX_CODE_POINTS = 200
+
+    /**
+     * Builds the `kiosk_name` row: the kiosk's configured name, so a dashboard
+     * can show it next to the kiosk's code.
+     *
+     * The name is capped by [normalizeKioskName] because a detail over 8 KiB is
+     * dropped by [TelemetryEvent.Diagnostic], which would read as "no name".
+     * Redaction applies as for every kind, so an unbroken 32+ character token in
+     * the name is sent as `[redacted]`.
+     */
+    fun kioskName(
+        settings: Settings?,
+        appVersion: String,
+        occurredAtMs: Long,
+        affiliateKey: String?
+    ): DiagnosticEventResult {
+        val identity = identityOf(settings, appVersion) ?: return DiagnosticEventResult.NotEnabled
+        val detail = JsonObject().apply {
+            addProperty("name", normalizeKioskName(settings?.kioskName))
+        }
+        return DiagnosticEventResult.Report(
+            TelemetryEvent.Diagnostic(
+                identity = identity,
+                kind = DiagnosticKind.KIOSK_NAME,
+                occurredAtIso = Instant.ofEpochMilli(occurredAtMs).toString(),
+                detailJson = detail.toString(),
+                affiliateKey = affiliateKey
+            )
+        )
+    }
+
+    /**
+     * Turns a raw kiosk name into the text that is reported: control characters
+     * and U+2028/U+2029 become spaces, the result is trimmed and cut to
+     * [KIOSK_NAME_MAX_CODE_POINTS] code points (never splitting a surrogate
+     * pair), and trailing spaces left by the cut are removed.
+     *
+     * Control characters are replaced because the redactor works on the
+     * serialized JSON, where a tab is the escape `\t`: its `t` can fuse with a
+     * following run of token characters into one redacted token, leaving an
+     * invalid escape that makes the whole detail get dropped.
+     */
+    fun normalizeKioskName(raw: String?): String {
+        val spaced = raw.orEmpty().map { c ->
+            if (c.isISOControl() || c == '\u2028' || c == '\u2029') ' ' else c
+        }.joinToString("").trim()
+        val capped = if (spaced.codePointCount(0, spaced.length) > KIOSK_NAME_MAX_CODE_POINTS) {
+            spaced.substring(0, spaced.offsetByCodePoints(0, KIOSK_NAME_MAX_CODE_POINTS))
+        } else {
+            spaced
+        }
+        return capped.trimEnd()
+    }
+
     const val SUMUP_CODE_NO_RESULT = -1
     const val SUMUP_CODE_NOT_LOGGED_IN = 8
     const val SUMUP_CODE_CARD_READER_SETTINGS_OFF = 14

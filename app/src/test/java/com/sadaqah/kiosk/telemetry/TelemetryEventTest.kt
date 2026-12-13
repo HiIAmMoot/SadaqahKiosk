@@ -104,7 +104,8 @@ class TelemetryEventTest {
             DiagnosticKind.NETWORK_OUTAGE to ("network_outage" to DiagnosticSeverity.WARN),
             DiagnosticKind.UPDATE_INSTALLED to ("update_installed" to DiagnosticSeverity.INFO),
             DiagnosticKind.UPDATE_INSTALL_FAILED to ("update_install_failed" to DiagnosticSeverity.ERROR),
-            DiagnosticKind.UPDATE_ROLLBACK to ("update_rollback" to DiagnosticSeverity.ERROR)
+            DiagnosticKind.UPDATE_ROLLBACK to ("update_rollback" to DiagnosticSeverity.ERROR),
+            DiagnosticKind.KIOSK_NAME to ("kiosk_name" to DiagnosticSeverity.INFO)
         )
         assertEquals(DiagnosticKind.entries.size, expected.size)
         for ((kind, spec) in expected) {
@@ -114,8 +115,8 @@ class TelemetryEventTest {
     }
 
     @Test
-    fun diagnostic_hasElevenKinds() {
-        assertEquals(11, DiagnosticKind.values().size)
+    fun diagnostic_hasTwelveKinds() {
+        assertEquals(12, DiagnosticKind.values().size)
     }
 
     @Test
