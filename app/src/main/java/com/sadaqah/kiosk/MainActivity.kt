@@ -100,6 +100,9 @@ private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / c
  *  at all. */
 private const val TELEMETRY_FLUSH_TICK_MS = 30L * 60 * 1000 // 30 min
 
+/** Quiet time after the last settings save before the kiosk name is checked, so typing a name is one row. */
+private const val KIOSK_NAME_SETTLE_MS = 3_000L
+
 /** How long the Bluetooth radio may stay off before the watchdog switches it back on.
  *  The kiosk cannot take donations without it, so recovery is worth more than patience.
  *  Comfortably clear of the ~5 s deliberate cycle in [MainActivity.cycleBluetoothAdapter]. */
@@ -283,6 +286,7 @@ class MainActivity : FragmentActivity() {
     }
     private val telemetryFlushDispatcher get() = telemetryFlushDispatcherLazy.value
     private var telemetryFlushTickerJob: Job? = null
+    private val kioskNameDebouncer = Debouncer(lifecycleScope, KIOSK_NAME_SETTLE_MS) { reportKioskName(force = false) }
 
     var settings: Settings by mutableStateOf(Settings())
     var isLoggedIn by mutableStateOf(false)
@@ -611,6 +615,7 @@ class MainActivity : FragmentActivity() {
         networkRecoveryManager = NetworkRecoveryManager(settings)
 
         drainUpdateDiagnostics()
+        reportKioskName(force = false)
 
         updateManager = UpdateManager(
             context = this,
@@ -2967,6 +2972,7 @@ class MainActivity : FragmentActivity() {
                     // renders view.error (from status) for that — never the raw string here.
                     is ActivationResult.Failed -> TestConnectionState.Failed(strings.analyticsTestFailed)
                 }
+                if (result is ActivationResult.Succeeded && queueKioskName(force = true)) flushTelemetry("kiosk_name")
                 refreshAnalyticsSnapshot()
             } catch (c: CancellationException) {
                 throw c
@@ -3036,6 +3042,8 @@ class MainActivity : FragmentActivity() {
             try {
                 withContext(telemetryFlushDispatcher) {
                     TelemetryTeardown.clearEverything(telemetryCredentials, telemetryOutbox, telemetryStatusStore)
+                    // The outbox that held the queued name is gone.
+                    KioskNameTelemetry.reporter.forget()
                 }
             } catch (c: CancellationException) {
                 throw c
@@ -3316,6 +3324,29 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
+     * Queues the kiosk name row. Reads [CrashContext.settings], not [settings]:
+     * saveSettings can run off the main thread (import, update persistence) and
+     * the reporter must see the value just saved. [crashOutbox] rather than the
+     * lazy outbox for the reason [reportDiagnostic] gives.
+     */
+    private suspend fun queueKioskName(force: Boolean): Boolean = withContext(Dispatchers.IO) {
+        if (!::crashOutbox.isInitialized) return@withContext false
+        KioskNameTelemetry.reporter.report(
+            settings = CrashContext.settings,
+            appVersion = BuildConfig.VERSION_NAME,
+            occurredAtMs = System.currentTimeMillis(),
+            affiliateKey = CrashContext.affiliateKey,
+            force = force,
+            append = { crashOutbox.append(it.id, it.table, it.payloadJson()) },
+            onError = { Log.e("Telemetry", "kiosk_name not recorded: ${it::class.java.name}") }
+        )
+    }
+
+    private fun reportKioskName(force: Boolean) {
+        lifecycleScope.launch { queueKioskName(force) }
+    }
+
+    /**
      * Retries a flush every 30 minutes for as long as the screensaver is up.
      *
      * One always-running loop that reads the flag, rather than a job started and
@@ -3438,6 +3469,7 @@ class MainActivity : FragmentActivity() {
         // refresh it would let a kiosk with analytics off still report a crash.
         // Every settings writer already calls this one function.
         CrashContext.settings = settings
+        kioskNameDebouncer.poke()
     }
 
     fun openColorPicker(label: String) {
