@@ -34,7 +34,7 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Offline awareness**: warns when internet is unavailable; auto-dismisses SumUp login screen on disconnect and auto-reinitialises after prolonged outage
 - **Auto-recovery**: automatic app restart on repeated card reader or reinit failures, with cooldown and max-restart guard to prevent loops
 - **Auto-update**: device polls a GitHub releases feed, silently installs updates during nightly maintenance, and rolls back via a 60-second watchdog if the new build crashes on startup. Requires device-owner provisioning. See [Auto-Update](#auto-update) below.
-- **Analytics & reporting** (optional, off by default): sends donation totals and the kiosk's own fault reports to a Supabase project you host, so a fleet can be watched from one place. Nothing is configured in the shipped app. The reports identify the kiosk that sent them. See [Analytics](#analytics) and [Privacy](#privacy).
+- **Analytics & reporting** (optional, off by default): sends donation totals, the kiosk's own fault reports and its name to a Supabase project you host, so a fleet can be watched from one place. Nothing is configured in the shipped app. The reports identify the kiosk that sent them. See [Analytics](#analytics) and [Privacy](#privacy).
 - **Auto-start on boot**: launches automatically when the device powers on
 - **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner
 - **Screensaver** after configurable idle timeout
@@ -140,7 +140,7 @@ adb shell dpm remove-active-admin com.sadaqah.kiosk/.KioskDeviceAdminReceiver
 
 | Setting                                     | Description                                                  |
 |---------------------------------------------|--------------------------------------------------------------|
-| Kiosk Name                                  | Appears on SumUp transaction receipts with a "SK - " prefix  |
+| Kiosk Name                                  | Appears on SumUp transaction receipts with a "SK - " prefix. Also sent with analytics when reporting is on.  |
 | Logo                                        | PNG/JPEG shown on the donation screen, transparency supported |
 | Language                                    | UI language; 8 options; auto-detected on first launch        |
 | Currency                                    | EUR, USD, or GBP                                             |
@@ -148,7 +148,7 @@ adb shell dpm remove-active-admin com.sadaqah.kiosk/.KioskDeviceAdminReceiver
 | Connect Card Reader                         | Pairs the SumUp reader (must be logged in first)             |
 | Islamic Blessing when donating              | Toggle between Arabic بارك الله فيكم and localised "thank you" |
 | Export / Import Settings                    | Back up or copy settings between devices as JSON. Secrets are encrypted under a password you choose at export time |
-| Analytics & reporting                       | Off by default. Optionally reports donation totals and kiosk faults to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
+| Analytics & reporting                       | Off by default. Optionally reports donation totals, kiosk faults and its name to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
 | Reset App                                   | Clears all stored data and restarts (double-tap to confirm)  |
 
 ### Export format
@@ -590,7 +590,7 @@ constraint.
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |
 | `update_install_failed` | error | `PackageInstaller` returned a failure | `reason` |
 | `update_rollback` | error | The watchdog restored the backup APK | `outcome`, `from_version` |
-| `kiosk_name` | info | At start, on name change, after a successful **Test connection** | `name` |
+| `kiosk_name` | info | At start, on name or kiosk code change, when analytics is switched on, after a successful **Test connection** | `name` |
 
 `message` carries the SumUp SDK's own error text, redacted and length-bounded.
 `closed_by` is present only when the app itself closed the SumUp page, for example
@@ -749,7 +749,9 @@ region, a city and an organisation slug, for example
 from any single row, without joining anything.
 
 You can leave the code blank. The install ID is still sent, and it still ties every
-row from one tablet together.
+row from one tablet together. The Kiosk Name from Settings is also sent, as a
+`kiosk_name` diagnostic, so leaving the code blank does not make a named kiosk
+anonymous.
 
 ### What is sent
 
