@@ -574,7 +574,7 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Eleven kinds, with a fixed severity each. Reference for query authors, not a
+Twelve kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
@@ -590,12 +590,15 @@ constraint.
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |
 | `update_install_failed` | error | `PackageInstaller` returned a failure | `reason` |
 | `update_rollback` | error | The watchdog restored the backup APK | `outcome`, `from_version` |
+| `kiosk_name` | info | At start, on name change, after a successful **Test connection** | `name` |
 
 `message` carries the SumUp SDK's own error text, redacted and length-bounded.
 `closed_by` is present only when the app itself closed the SumUp page, for example
 a screensaver or a pairing timeout; its absence is what marks a genuine
 operator-facing failure. `detail` and `stack_trace` are absent rather than null
 when a kind has nothing to put in them.
+
+`name` is the Kiosk Name from Settings, operator free text, redacted like every diagnostic and capped at 200 characters.
 
 ---
 
@@ -761,12 +764,12 @@ Donation events, one per completed payment:
 | `currency` | `EUR`, `USD` or `GBP` |
 | `occurred_at` | The device clock at the moment of payment |
 
-Diagnostic events, one per fault the kiosk notices about itself:
+Diagnostic events: faults the kiosk notices about itself, plus its current kiosk name:
 
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of eleven fault kinds, listed under [Analytics](#analytics) |
+| `kind` | One of twelve kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |
@@ -779,9 +782,9 @@ Activation records, written when **Test connection** first succeeds:
 | `privacy_policy_url` | The URL configured in Settings, as shown on the kiosk's disclosure screen |
 | `terms_url` | Same, for terms |
 
-The `detail` object is structured, not free text. It carries thread names, restart
-reasons, downtime in milliseconds, version strings, SumUp result codes, and on some
-kinds the SumUp SDK's own error message. The full per-kind list is in the
+The `detail` object is structured JSON, not a log line. It carries thread names, restart
+reasons, downtime in milliseconds, version strings, SumUp result codes, on some
+kinds the SumUp SDK's own error message, and on `kiosk_name` the operator's free-text kiosk name. The full per-kind list is in the
 [Analytics](#analytics) section.
 
 ### What is never sent
@@ -793,8 +796,7 @@ No card data. The SumUp SDK handles the card end to end and the app never touche
 it.
 
 No uploaded logo, no background image, no theme configuration, and nothing else
-from the Settings screen. The app version, the kiosk code and the install ID are
-the only configured values that leave the device.
+from the Settings screen. The app version, the kiosk code, the install ID and the Kiosk Name (operator free text, redacted like all diagnostics, capped at 200 characters) are the only configured values that leave the device.
 
 No donation history file, no CSV, and no per-donation record beyond the amount,
 currency and timestamp above. The local donation history screen is separate and
