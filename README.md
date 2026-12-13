@@ -148,7 +148,7 @@ adb shell dpm remove-active-admin com.sadaqah.kiosk/.KioskDeviceAdminReceiver
 | Connect Card Reader                         | Pairs the SumUp reader (must be logged in first)             |
 | Islamic Blessing when donating              | Toggle between Arabic بارك الله فيكم and localised "thank you" |
 | Export / Import Settings                    | Back up or copy settings between devices as JSON. Secrets are encrypted under a password you choose at export time |
-| Analytics & reporting                       | Off by default. Optionally reports donation totals, kiosk faults and its name to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
+| Analytics & reporting                       | Off by default. Optionally reports donation totals, kiosk faults and the kiosk's name to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
 | Reset App                                   | Clears all stored data and restarts (double-tap to confirm)  |
 
 ### Export format
@@ -406,7 +406,7 @@ The app will continue to check for updates so the Settings page can show what's 
 ## Analytics
 
 Optional, off by default, and pointed at a database you run. A kiosk with
-reporting on sends donation totals and its own fault reports to a Supabase project,
+reporting on sends donation totals, its own fault reports and its name to a Supabase project,
 so an operator with a fleet can see which kiosk stopped taking payments without
 driving to it.
 
@@ -766,7 +766,7 @@ Donation events, one per completed payment:
 | `currency` | `EUR`, `USD` or `GBP` |
 | `occurred_at` | The device clock at the moment of payment |
 
-Diagnostic events: faults the kiosk notices about itself, plus its current kiosk name:
+Diagnostic events (faults the kiosk notices about itself, plus its current kiosk name):
 
 | Field | Contents |
 |---|---|
@@ -798,7 +798,7 @@ No card data. The SumUp SDK handles the card end to end and the app never touche
 it.
 
 No uploaded logo, no background image, no theme configuration, and nothing else
-from the Settings screen. The app version, the kiosk code, the install ID and the Kiosk Name (operator free text, redacted like all diagnostics, capped at 200 characters) are the only configured values that leave the device.
+from the Settings screen. The app version, the kiosk code, the install ID and the Kiosk Name (operator free text, redacted like all diagnostics, capped at 200 characters) are the only configured values that leave the device, apart from the privacy policy and terms URLs sent in the activation record.
 
 No donation history file, no CSV, and no per-donation record beyond the amount,
 currency and timestamp above. The local donation history screen is separate and
