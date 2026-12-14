@@ -174,6 +174,25 @@ class TranslationsTest {
         }
     }
 
+    /** The operator disclosure lists the kiosk name among what is sent, in every language. */
+    @Test
+    fun `the disclosure names the kiosk name in every language`() {
+        val expected = mapOf(
+            Language.ENGLISH to "This kiosk's install id, its kiosk code if one is set, and the kiosk name set in Settings.",
+            Language.DUTCH   to "De installatie-ID van deze kiosk, de kioskcode indien ingesteld, en de kiosknaam uit de instellingen.",
+            Language.GERMAN  to "Die Installations-ID dieses Kiosks, falls festgelegt der Kiosk-Code, und der in den Einstellungen festgelegte Kiosk-Name.",
+            Language.FRENCH  to "L'ID d'installation de ce kiosque, son code de kiosque s'il en a un, et le nom du kiosque défini dans les paramètres.",
+            Language.SPANISH to "El ID de instalación de este kiosco, su código de kiosco si tiene uno configurado, y el nombre del kiosco definido en los ajustes.",
+            Language.ITALIAN to "L'ID di installazione di questo chiosco, il suo codice se impostato, e il nome del chiosco scelto nelle impostazioni.",
+            Language.TURKISH to "Bu kioskun kurulum kimliği, varsa kiosk kodu ve ayarlarda belirlenen kiosk adı.",
+            Language.ARABIC  to "معرّف التثبيت لهذا الكشك، ورمز الكشك إن وُجد، واسم الكشك المحدد في الإعدادات.",
+        )
+        assertEquals("every language is covered", Language.entries.toSet(), expected.keys)
+        expected.forEach { (lang, text) ->
+            assertEquals("${lang.code} disclosureSendsIdentity", text, TranslationManager.stringsFor(lang).disclosureSendsIdentity)
+        }
+    }
+
     /** The affiliate key settings screen ships in every language, with the approved nl/en wording. */
     @Test
     fun `every language defines the affiliate key texts`() {

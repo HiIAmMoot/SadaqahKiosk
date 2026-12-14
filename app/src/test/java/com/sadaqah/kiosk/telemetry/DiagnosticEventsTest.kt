@@ -773,4 +773,97 @@ class DiagnosticEventsTest {
             DiagnosticEvents.SUMUP_CODE_UNKNOWN_TRANSACTION_STATUS
         )
     }
+
+    // ── kiosk_name ──
+
+    @Test fun analyticsOffReportsNoKioskName() {
+        assertEquals(DiagnosticEventResult.NotEnabled,
+            DiagnosticEvents.kioskName(disabled.copy(kioskName = "Ingang"), appVersion, atMs, null))
+        assertEquals(DiagnosticEventResult.NotEnabled,
+            DiagnosticEvents.kioskName(null, appVersion, atMs, null))
+    }
+
+    @Test fun kioskNameCarriesKindSeverityIdentityAndTheTrimmedName() {
+        val row = payload(reported(DiagnosticEvents.kioskName(
+            enabled.copy(kioskName = "  Ingang Noord \n"), appVersion, atMs, null)))
+        assertEquals("kiosk_name", row["kind"].asString)
+        assertEquals("info", row["severity"].asString)
+        assertEquals("Ingang Noord", row["detail"].asJsonObject["name"].asString)
+        assertEquals(1, row["detail"].asJsonObject.size())
+        assertEquals(enabled.installId, row["install_id"].asString)
+        assertEquals(enabled.kioskCode, row["code"].asString)
+        assertEquals(appVersion, row["app_version"].asString)
+        assertEquals("2023-11-14T22:13:20Z", row["occurred_at"].asString)
+        assertFalse(row.has("stack_trace"))
+        assertFalse(row.has("received_at"))
+    }
+
+    @Test fun aMissingOrBlankNameIsSentAsEmpty() {
+        for (raw in listOf(null, "", "   ")) {
+            val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = raw), appVersion, atMs, null)))
+            assertEquals("", row["detail"].asJsonObject["name"].asString)
+        }
+    }
+
+    @Test fun kioskNameWithQuotesBackslashArabicAndEmojiRoundTrips() {
+        val name = "Zaal \"Noord\" \\ مسجد النور 🕌 <b>&"
+        val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = name), appVersion, atMs, null)))
+        assertEquals(name, row["detail"].asJsonObject["name"].asString)
+    }
+
+    @Test fun aVeryLongNameIsCappedAtWholeCodePointsNotDropped() {
+        val emoji = "🕌".repeat(300)
+        val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = emoji), appVersion, atMs, null)))
+        assertEquals("🕌".repeat(200), row["detail"].asJsonObject["name"].asString)
+        val arabic = "x" + "مسجد ".repeat(5_000) // the leading "x" makes the 200th code point a letter, not a space that trimEnd() would remove
+        val cappedRow = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = arabic), appVersion, atMs, null)))
+        val capped = cappedRow["detail"].asJsonObject["name"].asString
+        assertEquals(200, capped.codePointCount(0, capped.length))
+    }
+
+    @Test fun theCapNeverLeavesATrailingSpace() {
+        // Words with spaces, so the redactor (32+ token chars) leaves them alone; the 200th code point is a space.
+        val name = "Zaal ".repeat(60)
+        val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = name), appVersion, atMs, null)))
+        assertEquals("Zaal ".repeat(40).trimEnd(), row["detail"].asJsonObject["name"].asString)
+    }
+
+    @Test fun controlCharactersBecomeSpacesSoTheDetailSurvivesRedaction() {
+        val row = payload(reported(DiagnosticEvents.kioskName(
+            enabled.copy(kioskName = "Hal\t" + "A".repeat(40)), appVersion, atMs, null)))
+        assertTrue(row.has("detail"))
+        assertEquals("Hal [redacted]", row["detail"].asJsonObject["name"].asString)
+        val sep = payload(reported(DiagnosticEvents.kioskName(
+            enabled.copy(kioskName = "Zaal\u2028Noord\u2029\u0007Oost"), appVersion, atMs, null)))
+        assertEquals("Zaal Noord  Oost", sep["detail"].asJsonObject["name"].asString)
+    }
+
+    @Test fun kioskNameInstallIdMatchesTheActivationRow() {
+        val activation = TelemetryEvent.Activation(
+            identity = EventIdentity.from(enabled, appVersion),
+            activatedAtIso = "2026-12-13T10:00:00Z", privacyPolicyUrl = "", termsUrl = "")
+        val name = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = "Ingang"), appVersion, atMs, null)))
+        val act = JsonParser.parseString(activation.payloadJson()).asJsonObject
+        assertEquals(act["install_id"].asString, name["install_id"].asString)
+        assertEquals(act["code"].asString, name["code"].asString)
+    }
+
+    @Test fun anImportedNameIsReportedDespiteItsWarningFlag() {
+        val row = payload(reported(DiagnosticEvents.kioskName(
+            enabled.copy(kioskName = "Golden kiosk", kioskNameFromImport = true), appVersion, atMs, null)))
+        assertEquals("Golden kiosk", row["detail"].asJsonObject["name"].asString)
+    }
+
+    @Test fun theAffiliateKeyIsScrubbedFromAName() {
+        val key = "sup_afk_shortkey"
+        val row = payload(reported(DiagnosticEvents.kioskName(
+            enabled.copy(kioskName = "Hal $key"), appVersion, atMs, key)))
+        assertEquals("Hal [redacted]", row["detail"].asJsonObject["name"].asString)
+    }
+
+    @Test fun leadingWhitespaceDoesNotCountTowardTheCap() {
+        val name = "   " + "Zaal ".repeat(60)
+        val row = payload(reported(DiagnosticEvents.kioskName(enabled.copy(kioskName = name), appVersion, atMs, null)))
+        assertEquals("Zaal ".repeat(40).trimEnd(), row["detail"].asJsonObject["name"].asString)
+    }
 }
