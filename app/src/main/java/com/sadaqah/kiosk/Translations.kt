@@ -643,7 +643,7 @@ object DutchStrings : Strings {
         "Er is een rapportagebestemming opgeslagen. Zodra rapportage is ingeschakeld en getest, stuurt deze kiosk het volgende daarnaartoe."
     override val disclosureSendsHeading = "Wat wordt verstuurd"
     override val disclosureSendsAmount = "Het bedrag, de valuta en het tijdstip van elke donatie."
-    override val disclosureSendsIdentity = "De installatie-ID van deze kiosk, en de kioskcode indien ingesteld."
+    override val disclosureSendsIdentity = "De installatie-ID van deze kiosk, de kioskcode indien ingesteld, en de kiosknaam uit de instellingen."
     override val disclosureSendsHealth = "De app-versie, en gebeurtenissen over de gezondheid van deze kiosk zelf — herstarts, kaartlezerproblemen, crashes, inclusief de technische details van de crash."
     override val disclosureIdentified =
         "Deze rapporten identificeren deze kiosk. Ze zijn niet anoniem."
@@ -849,7 +849,7 @@ object EnglishStrings : Strings {
         "A reporting destination has been saved. Once reporting is switched on and tested, this kiosk will send the following to it."
     override val disclosureSendsHeading = "What is sent"
     override val disclosureSendsAmount = "The amount, currency and time of each donation."
-    override val disclosureSendsIdentity = "This kiosk's install id, and its kiosk code if one is set."
+    override val disclosureSendsIdentity = "This kiosk's install id, its kiosk code if one is set, and the kiosk name set in Settings."
     override val disclosureSendsHealth = "The app version, and events about this kiosk's own health — restarts, card reader problems, and crashes, including the technical detail of each crash."
     override val disclosureIdentified =
         "These reports identify this kiosk. They are not anonymous."
@@ -1141,7 +1141,7 @@ object GermanStrings : Strings {
         "Ein Meldeziel wurde gespeichert. Sobald die Meldung eingeschaltet und getestet ist, sendet dieser Kiosk Folgendes dorthin."
     override val disclosureSendsHeading = "Was gesendet wird"
     override val disclosureSendsAmount = "Betrag, Währung und Uhrzeit jeder Spende."
-    override val disclosureSendsIdentity = "Die Installations-ID dieses Kiosks und, falls festgelegt, der Kiosk-Code."
+    override val disclosureSendsIdentity = "Die Installations-ID dieses Kiosks, falls festgelegt der Kiosk-Code, und der in den Einstellungen festgelegte Kiosk-Name."
     override val disclosureSendsHealth = "Die App-Version sowie Ereignisse zum eigenen Zustand dieses Kiosks — Neustarts, Kartenleser-Probleme, Abstürze, einschließlich der technischen Details des Absturzes."
     override val disclosureIdentified =
         "Diese Meldungen identifizieren diesen Kiosk. Sie sind nicht anonym."
@@ -1433,7 +1433,7 @@ object FrenchStrings : Strings {
         "Une destination de transmission a été enregistrée. Une fois la transmission activée et testée, ce kiosque lui enverra les éléments suivants."
     override val disclosureSendsHeading = "Ce qui est envoyé"
     override val disclosureSendsAmount = "Le montant, la devise et l'heure de chaque don."
-    override val disclosureSendsIdentity = "L'ID d'installation de ce kiosque, ainsi que son code de kiosque s'il en a un."
+    override val disclosureSendsIdentity = "L'ID d'installation de ce kiosque, son code de kiosque s'il en a un, et le nom du kiosque défini dans les paramètres."
     override val disclosureSendsHealth = "La version de l'application, et des événements sur l'état de ce kiosque lui-même — redémarrages, problèmes de lecteur de carte, plantages, y compris le détail technique du plantage."
     override val disclosureIdentified =
         "Ces rapports identifient ce kiosque. Ils ne sont pas anonymes."
@@ -1725,7 +1725,7 @@ object SpanishStrings : Strings {
         "Se ha guardado un destino de informes. Cuando el envío esté activado y probado, este kiosco enviará lo siguiente a ese destino."
     override val disclosureSendsHeading = "Qué se envía"
     override val disclosureSendsAmount = "El importe, la moneda y la hora de cada donación."
-    override val disclosureSendsIdentity = "El ID de instalación de este kiosco, y su código de kiosco si tiene uno configurado."
+    override val disclosureSendsIdentity = "El ID de instalación de este kiosco, su código de kiosco si tiene uno configurado, y el nombre del kiosco definido en los ajustes."
     override val disclosureSendsHealth = "La versión de la app, y eventos sobre el propio estado de este kiosco — reinicios, problemas del lector de tarjetas, fallos, incluido el detalle técnico del fallo."
     override val disclosureIdentified =
         "Estos informes identifican a este kiosco. No son anónimos."
@@ -2017,7 +2017,7 @@ object ItalianStrings : Strings {
         "È stata salvata una destinazione. Quando l'invio sarà attivo e testato, questo chiosco le invierà quanto segue."
     override val disclosureSendsHeading = "Cosa viene inviato"
     override val disclosureSendsAmount = "L'importo, la valuta e l'orario di ogni donazione."
-    override val disclosureSendsIdentity = "L'ID di installazione di questo chiosco e, se impostato, il suo codice."
+    override val disclosureSendsIdentity = "L'ID di installazione di questo chiosco, il suo codice se impostato, e il nome del chiosco scelto nelle impostazioni."
     override val disclosureSendsHealth = "La versione dell'app ed eventi sullo stato del chiosco: riavvii, problemi al lettore di carte e arresti anomali, con i dettagli tecnici."
     override val disclosureIdentified =
         "Questi dati identificano il chiosco: non sono anonimi."
@@ -2309,7 +2309,7 @@ object TurkishStrings : Strings {
         "Bir raporlama hedefi kaydedildi. Raporlama açılıp test edildikten sonra bu kiosk aşağıdakileri o hedefe gönderecek."
     override val disclosureSendsHeading = "Neler gönderiliyor"
     override val disclosureSendsAmount = "Her bağışın tutarı, para birimi ve zamanı."
-    override val disclosureSendsIdentity = "Bu kioskun kurulum kimliği ve varsa kiosk kodu."
+    override val disclosureSendsIdentity = "Bu kioskun kurulum kimliği, varsa kiosk kodu ve ayarlarda belirlenen kiosk adı."
     override val disclosureSendsHealth = "Uygulama sürümü ve bu kioskun çalışma durumuyla ilgili olaylar — yeniden başlatmalar, kart okuyucu sorunları, çökmeler ve çökmenin teknik ayrıntıları."
     override val disclosureIdentified =
         "Bu raporlar bu kioskun kimliğini belirtir. Anonim değildirler."
@@ -2601,7 +2601,7 @@ object ArabicStrings : Strings {
         "تم حفظ وجهة للإرسال. بمجرد تفعيل الإرسال واختباره، سيرسل هذا الكشك ما يلي إليها."
     override val disclosureSendsHeading = "ما الذي يُرسَل"
     override val disclosureSendsAmount = "المبلغ والعملة ووقت كل تبرع."
-    override val disclosureSendsIdentity = "معرّف التثبيت لهذا الكشك، ورمز الكشك إن وُجد."
+    override val disclosureSendsIdentity = "معرّف التثبيت لهذا الكشك، ورمز الكشك إن وُجد، واسم الكشك المحدد في الإعدادات."
     override val disclosureSendsHealth = "إصدار التطبيق، وأحداث عن حالة هذا الكشك نفسه — إعادة التشغيل، مشاكل قارئ البطاقات، الأعطال، بما في ذلك التفاصيل التقنية للعطل."
     override val disclosureIdentified =
         "تُعرّف هذه التقارير هذا الكشك. إنها ليست مجهولة الهوية."

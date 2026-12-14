@@ -61,7 +61,8 @@ enum class DiagnosticKind(val wire: String, val severity: DiagnosticSeverity) {
     NETWORK_OUTAGE("network_outage", DiagnosticSeverity.WARN),
     UPDATE_INSTALLED("update_installed", DiagnosticSeverity.INFO),
     UPDATE_INSTALL_FAILED("update_install_failed", DiagnosticSeverity.ERROR),
-    UPDATE_ROLLBACK("update_rollback", DiagnosticSeverity.ERROR)
+    UPDATE_ROLLBACK("update_rollback", DiagnosticSeverity.ERROR),
+    KIOSK_NAME("kiosk_name", DiagnosticSeverity.INFO)
 }
 
 /**
