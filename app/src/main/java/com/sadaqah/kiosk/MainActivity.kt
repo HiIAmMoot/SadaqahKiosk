@@ -1658,25 +1658,10 @@ class MainActivity : FragmentActivity() {
                 manualUnpinHold = false
                 ensurePinned("nightly")
 
-                Log.d("SumUpDebug", "Scheduled reinit at 2am")
-                // Guarded, unlike before: this used to sit outside any try, which
-                // was survivable when the coroutine ended after a single pass. In
-                // a loop an escape here would end the loop for good — exactly the
-                // failure this rewrite exists to remove.
-                try {
-                    performReinit()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    // Throwable, not Exception: an Error here would end the loop,
-                    // and the only thing that re-arms it is authenticate(), which
-                    // a pinned kiosk may never call again. One bad night must not
-                    // cost every future one.
-                    Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
-                }
-                // After the nightly reinit, run update maintenance: check, download,
+                // Update maintenance runs first: check, download,
                 // install if grace expired / pinning differs. UpdateManager handles
-                // all preflight (battery, network, device-owner).
+                // all preflight (battery, network, device-owner). An install restarts
+                // the app anyway; if it does, nothing below runs.
                 try {
                     updateManager.refreshSettings(settings)
                     updateManager.runDailyMaintenance()
@@ -1685,6 +1670,39 @@ class MainActivity : FragmentActivity() {
                 } catch (t: Throwable) {
                     // As above: ending this loop silently disables auto-update.
                     Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
+                }
+                // A logged-in, online, idle kiosk restarts its process for a fresh
+                // SumUp session (see NightlyRefreshPolicy); otherwise the old
+                // in-process reinit runs.
+                val refresh = NightlyRefreshPolicy.shouldRestart(
+                    NightlyRefreshPolicy.Inputs(
+                        testMode = settings.testMode,
+                        loggedIn = isLoggedIn,
+                        online = isNetworkAvailable,
+                        updating = showUpdatingOverlay,
+                        editingSettings = isEditingSettings,
+                        maintenanceActive = maintenanceReason != null,
+                    )
+                )
+                if (refresh) {
+                    relaunchForNightlyRefresh()
+                } else {
+                    Log.d("SumUpDebug", "Scheduled reinit at 2am")
+                    // Guarded, unlike before: this used to sit outside any try, which
+                    // was survivable when the coroutine ended after a single pass. In
+                    // a loop an escape here would end the loop for good — exactly the
+                    // failure this rewrite exists to remove.
+                    try {
+                        performReinit()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        // Throwable, not Exception: an Error here would end the loop,
+                        // and the only thing that re-arms it is authenticate(), which
+                        // a pinned kiosk may never call again. One bad night must not
+                        // cost every future one.
+                        Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
+                    }
                 }
             }
             // The floor. A kiosk busy enough never to idle for
@@ -2283,6 +2301,22 @@ class MainActivity : FragmentActivity() {
         // itself commit-synchronous keeps every other RestartManager write
         // (a card reader failure or a successful login, both far more frequent
         // than a hard restart) off the main thread.
+        prefs.edit(commit = true) {}
+        Runtime.getRuntime().exit(0)
+    }
+
+    /**
+     * Nightly restart for a fresh SumUp session (see NightlyRefreshPolicy). Separate from
+     * [hardRestart] so it is not counted as an auto-recovery event by RestartManager.
+     */
+    private fun relaunchForNightlyRefresh() {
+        Log.i("NightlyRefresh", "Restarting the app for a fresh SumUp session")
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        startActivity(intent)
+        // Same reason as hardRestart: apply() writes sit in QueuedWork, which exit(0) does not
+        // drain; commit an empty edit to flush them before the process dies.
         prefs.edit(commit = true) {}
         Runtime.getRuntime().exit(0)
     }
