@@ -70,6 +70,7 @@ import java.time.Instant
 import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
 import com.sumup.merchant.reader.api.SumUpPayment
+import com.sumup.merchant.reader.models.SavedCardReaderDetailsResult
 import com.sumup.merchant.reader.ReaderModuleCoreState
 import com.sumup.reader.sdk.api.SumUpState
 import kotlinx.coroutines.CancellationException
@@ -164,6 +165,8 @@ class MainActivity : FragmentActivity() {
     private var pinVerifyJob: Job? = null
     /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
     private var manualUnpinHold = false
+    /** True from the moment SumUp's checkout opens until its result arrives. */
+    private var checkoutOpen = false
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -175,7 +178,7 @@ class MainActivity : FragmentActivity() {
     private var loginInFlight = false
     private var firstFrameDone = false
     private var loginClosedForOutage = false
-    /** The nightly 02:00 maintenance loop. Held so there is exactly one of it
+    /** The nightly maintenance loop (02:00-02:30). Held so there is exactly one of it
      *  (see [scheduleDailyLoginReset]) and so [onDestroy] can stop it. */
     private var dailyMaintenanceJob: Job? = null
     private var connectivityPollJob: Job? = null
@@ -290,6 +293,9 @@ class MainActivity : FragmentActivity() {
 
     var settings: Settings by mutableStateOf(Settings())
     var isLoggedIn by mutableStateOf(false)
+    /** True only while the automatic start-up login waits for SumUp's answer; swaps the
+     *  login screen for the plain start-up screen. Cleared by every path that ends the attempt. */
+    var startupLoginWaiting by mutableStateOf(false)
     var affiliateKey by mutableStateOf("")
     /** The key stored in prefs ("affiliate_key"), not the text being typed; drives AffiliateKeyRules. */
     var savedAffiliateKey by mutableStateOf("")
@@ -766,6 +772,7 @@ class MainActivity : FragmentActivity() {
 
                 AppUI(
                     isLoggedIn = isLoggedIn,
+                    startupLoginWaiting = startupLoginWaiting,
                     isEditingSettings = isEditingSettings,
                     isPickingColor = isPickingColor,
                     onToggleSettings = { onToggleSettings() },
@@ -947,13 +954,17 @@ class MainActivity : FragmentActivity() {
             heartbeat = { UpdateWatchdogReceiver.recordHeartbeat(this) },
             afterFirstFrame = {
                 firstFrameDone = true
-                if (loginAfterFirstFrame) authenticate(affiliateKey)
+                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true)
             }
         )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == 1) loginInFlight = false
+        if (requestCode == 3) checkoutOpen = false
+        if (requestCode == 1) {
+            loginInFlight = false
+            startupLoginWaiting = false
+        }
         val strings = TranslationManager.currentStrings()
 
         Log.d("ActivityResult", "requestCode=$requestCode resultCode=$resultCode")
@@ -990,6 +1001,9 @@ class MainActivity : FragmentActivity() {
                     Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
+                    // The network may have returned before this close arrived; the
+                    // retry then found loginInFlight still set and gave up.
+                    if (isNetworkAvailable && autoLoginPending && !isLoggedIn) scheduleStartupLoginRetry()
                 } else if (!isNetworkAvailable) {
                     Log.d("SumUpLogin", "Login result while offline — suppressing")
                     stopPairingUnpin()
@@ -1014,14 +1028,21 @@ class MainActivity : FragmentActivity() {
                     restartManager.clearReinitFailures()
                     scheduleRestartCounterReset()
                     if (firstLogIn) {
-                        connectCardReader()
                         firstLogIn = false
-                        // connectCardReader() returns early (Bluetooth off,
-                        // offline) without opening the reader page that would
-                        // otherwise end this login's pairing unpin.
-                        if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                        if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
+                            connectCardReader()
+                            // connectCardReader() returns early (Bluetooth off,
+                            // offline) without opening the reader page that would
+                            // otherwise end this login's pairing unpin.
+                            if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                                stopPairingUnpin()
+                                scheduleAutoPinIfReady()
+                            }
+                        } else {
+                            Log.d("SumUpReader", "Paired reader saved — waking it instead of opening the reader page")
                             stopPairingUnpin()
                             scheduleAutoPinIfReady()
+                            prepareCardReader()
                         }
                     } else {
                         stopPairingUnpin()
@@ -1248,10 +1269,10 @@ class MainActivity : FragmentActivity() {
         Log.d("ScreenPin", "App unpinned")
     }
 
-    fun startPairingUnpin() {
+    fun startPairingUnpin(showBars: Boolean = true) {
         autoPinJob?.cancel()
         stopAppPinning()
-        showSystemBars()
+        if (showBars) showSystemBars()
         pairingUnpinJob?.cancel()
         pairingUnpinJob = lifecycleScope.launch {
             while (true) {
@@ -1486,7 +1507,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    fun authenticate(affiliateKey: String, silent: Boolean = false) {
+    fun authenticate(affiliateKey: String, silent: Boolean = false, startup: Boolean = false) {
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -1508,7 +1529,9 @@ class MainActivity : FragmentActivity() {
         if (silent) {
             silentLoginWatchdogJob?.cancel()
         } else {
-            startPairingUnpin()
+            // The automatic start-up login stays quiet: no system bars. The unpin itself still
+            // runs so SumUp's real login form is usable if its saved credentials are gone.
+            startPairingUnpin(showBars = !startup)
         }
         // If openLoginActivity ever returns without launching, the watchdog
         // below arms a label that finishActivity cannot clear — and the next
@@ -1528,6 +1551,7 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        if (startup) startupLoginWaiting = true
         interactiveLoginTimeoutJob?.cancel()
         if (!silent) {
             // An open login screen keeps the kiosk unpinned (pairing unpin);
@@ -1541,6 +1565,8 @@ class MainActivity : FragmentActivity() {
                     syntheticCloseLogin = PinPolicy.LOGIN_TIMEOUT_LABEL
                     finishActivity(1)
                 }
+                // Backstop: never leave the plain start-up screen up if no result arrives.
+                startupLoginWaiting = false
             }
         }
         if (silent) {
@@ -1571,6 +1597,14 @@ class MainActivity : FragmentActivity() {
         }
         Log.d("SumUpTest", "Login started (silent=$silent)...")
         scheduleDailyLoginReset(affiliateKey)
+    }
+
+    /** Whether SumUp has a paired card reader saved; null if the SDK could not answer. */
+    private fun hasSavedCardReader(): Boolean? = try {
+        SumUpAPI.getSavedCardReaderDetails() is SavedCardReaderDetailsResult.SavedCardReaderDetails
+    } catch (e: Exception) {
+        Log.w("SumUpReader", "Saved reader check failed: ${e.message}")
+        null
     }
 
     fun connectCardReader() {
@@ -1626,7 +1660,7 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Arms the nightly 02:00 maintenance window, and keeps it armed.
+     * Arms the nightly maintenance window (02:00-02:30, a fixed minute per kiosk), and keeps it armed.
      *
      * **Idempotent by design.** Calling this while the loop is running is a
      * no-op, and that is load-bearing rather than tidy: the loop calls
@@ -1639,9 +1673,9 @@ class MainActivity : FragmentActivity() {
      * **Why it loops.** This used to be armed once and re-armed only from
      * [authenticate], but [performReinit] returns early when there is no
      * network, so it never reached that call. A kiosk that happened to be
-     * offline at 02:00 therefore ran no nightly reinit and installed no updates
+     * offline at its window therefore ran no nightly reinit and installed no updates
      * until its process next started — silently, and for as long as a pinned
-     * kiosk goes without restarting. Being offline at 02:00 now costs one night.
+     * kiosk goes without restarting. Being offline at its window now costs one night.
      *
      * [affiliateKey] is unused by the loop itself ([performReinit] reads the
      * property); it is kept because the single caller already passes it.
@@ -1650,7 +1684,21 @@ class MainActivity : FragmentActivity() {
         if (dailyMaintenanceJob?.isActive == true) return
         dailyMaintenanceJob = lifecycleScope.launch {
             while (isActive) {
-                delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis()))
+                // Read from the current settings each pass, so a kiosk code set
+                // later applies from the next night.
+                val offsetMinutes = DailyMaintenanceSchedule.offsetMinutesFor(
+                    settings.kioskCode, settings.installId
+                )
+                Log.i("NightlyRefresh", "Next maintenance at 02:%02d".format(offsetMinutes))
+                delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis(), offsetMinutes = offsetMinutes))
+
+                // An install or restart now would lose an open payment's result.
+                var waited = 0L
+                if (checkoutOpen) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
+                while (CheckoutWait.keepWaiting(checkoutOpen, waited)) {
+                    delay(CheckoutWait.POLL_MS)
+                    waited += CheckoutWait.POLL_MS
+                }
 
                 // A kiosk that sat in its screensaver all evening gets its pin
                 // checked here at least once a day. Nobody unpins by hand to
@@ -1658,25 +1706,10 @@ class MainActivity : FragmentActivity() {
                 manualUnpinHold = false
                 ensurePinned("nightly")
 
-                Log.d("SumUpDebug", "Scheduled reinit at 2am")
-                // Guarded, unlike before: this used to sit outside any try, which
-                // was survivable when the coroutine ended after a single pass. In
-                // a loop an escape here would end the loop for good — exactly the
-                // failure this rewrite exists to remove.
-                try {
-                    performReinit()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    // Throwable, not Exception: an Error here would end the loop,
-                    // and the only thing that re-arms it is authenticate(), which
-                    // a pinned kiosk may never call again. One bad night must not
-                    // cost every future one.
-                    Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
-                }
-                // After the nightly reinit, run update maintenance: check, download,
+                // Update maintenance runs first: check, download,
                 // install if grace expired / pinning differs. UpdateManager handles
-                // all preflight (battery, network, device-owner).
+                // all preflight (battery, network, device-owner). An install restarts
+                // the app anyway; if it does, nothing below runs.
                 try {
                     updateManager.refreshSettings(settings)
                     updateManager.runDailyMaintenance()
@@ -1685,6 +1718,40 @@ class MainActivity : FragmentActivity() {
                 } catch (t: Throwable) {
                     // As above: ending this loop silently disables auto-update.
                     Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
+                }
+                // A logged-in, online, idle kiosk restarts its process for a fresh
+                // SumUp session (see NightlyRefreshPolicy); otherwise the old
+                // in-process reinit runs.
+                val refresh = NightlyRefreshPolicy.shouldRestart(
+                    NightlyRefreshPolicy.Inputs(
+                        testMode = settings.testMode,
+                        loggedIn = isLoggedIn,
+                        online = isNetworkAvailable,
+                        updating = showUpdatingOverlay,
+                        editingSettings = isEditingSettings,
+                        maintenanceActive = maintenanceReason != null,
+                        paymentOpen = checkoutOpen,
+                    )
+                )
+                if (refresh) {
+                    relaunchForNightlyRefresh()
+                } else {
+                    Log.d("SumUpDebug", "Scheduled reinit at 2am")
+                    // Guarded, unlike before: this used to sit outside any try, which
+                    // was survivable when the coroutine ended after a single pass. In
+                    // a loop an escape here would end the loop for good — exactly the
+                    // failure this rewrite exists to remove.
+                    try {
+                        performReinit()
+                    } catch (c: CancellationException) {
+                        throw c
+                    } catch (t: Throwable) {
+                        // Throwable, not Exception: an Error here would end the loop,
+                        // and the only thing that re-arms it is authenticate(), which
+                        // a pinned kiosk may never call again. One bad night must not
+                        // cost every future one.
+                        Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
+                    }
                 }
             }
             // The floor. A kiosk busy enough never to idle for
@@ -1764,6 +1831,7 @@ class MainActivity : FragmentActivity() {
         }
 
         val payment = paymentBuilder.build()
+        checkoutOpen = true
         SumUpAPI.checkout(this@MainActivity, payment, 3)
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
     }
@@ -2138,6 +2206,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Retries the automatic start-up login shortly after the network is back. */
+    private fun scheduleStartupLoginRetry() {
+        loginRetryJob?.cancel()
+        loginRetryJob = lifecycleScope.launch {
+            delay(2000L)
+            val storedKey = prefs.getString("affiliate_key", null)
+            if (storedKey.isNullOrEmpty()) return@launch
+            if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
+                authenticate(storedKey, startup = true)
+            }
+        }
+    }
+
     fun handleNetworkRestored() {
         networkDismissJob?.cancel()
         val wasTracking = networkRecoveryManager.isTrackingOutage
@@ -2155,14 +2236,7 @@ class MainActivity : FragmentActivity() {
                 if (action.retryLogin && !firstFrameDone) {
                     Log.d("NetworkRecovery", "Login retry deferred to first-frame startup")
                 } else if (action.retryLogin) {
-                    loginRetryJob = lifecycleScope.launch {
-                        delay(2000L)
-                        val storedKey = prefs.getString("affiliate_key", null)
-                        if (storedKey.isNullOrEmpty()) return@launch
-                        if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
-                            authenticate(storedKey)
-                        }
-                    }
+                    scheduleStartupLoginRetry()
                 }
             }
             NetworkRestoredAction.ResumeNormally -> {
@@ -2283,6 +2357,22 @@ class MainActivity : FragmentActivity() {
         // itself commit-synchronous keeps every other RestartManager write
         // (a card reader failure or a successful login, both far more frequent
         // than a hard restart) off the main thread.
+        prefs.edit(commit = true) {}
+        Runtime.getRuntime().exit(0)
+    }
+
+    /**
+     * Nightly restart for a fresh SumUp session (see NightlyRefreshPolicy). Separate from
+     * [hardRestart] so it is not counted as an auto-recovery event by RestartManager.
+     */
+    private fun relaunchForNightlyRefresh() {
+        Log.i("NightlyRefresh", "Restarting the app for a fresh SumUp session")
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+        }
+        startActivity(intent)
+        // Same reason as hardRestart: apply() writes sit in QueuedWork, which exit(0) does not
+        // drain; commit an empty edit to flush them before the process dies.
         prefs.edit(commit = true) {}
         Runtime.getRuntime().exit(0)
     }
@@ -3544,6 +3634,7 @@ class MainActivity : FragmentActivity() {
         // attempt will still prompt for SumUp credentials.
         SumUpAPI.logout()
         isLoggedIn = false
+        startupLoginWaiting = false
         autoLoginPending = false
         isCardReaderConnected = false
         firstLogIn = true
@@ -3569,6 +3660,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun AppUI(
     isLoggedIn: Boolean,
+    startupLoginWaiting: Boolean,
     isEditingSettings: Boolean,
     isPickingColor: Boolean,
     onToggleSettings: () -> Unit,
@@ -3787,6 +3879,8 @@ fun AppUI(
             settings = settings,
             onOpenSettings = onOfflineSettingsClick
         )
+    } else if (StartupScreenPolicy.showStartingScreen(isLoggedIn, startupLoginWaiting)) {
+        StartingScreen(settings = settings)
     } else if (!isLoggedIn) {
         AffiliateLoginScreen(
             affiliateKey = affiliateKey,
