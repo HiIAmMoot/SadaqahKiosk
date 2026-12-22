@@ -20,9 +20,35 @@ object DailyMaintenanceSchedule {
     /** Local wall-clock hour the window opens. */
     const val HOUR = 2
 
+    /** Width of the window, in minutes: kiosks open it at 02:00-02:29. */
+    const val SPREAD_MINUTES = 30
+
     /**
-     * Real elapsed millis from [nowMs] until the next [HOUR]:00 **local wall
-     * clock**, always strictly in the future.
+     * The minute after [HOUR]:00 at which this kiosk's window opens.
+     *
+     * Without it every kiosk in a time zone starts maintenance in the same
+     * second: one update check each against GitHub and, since the nightly
+     * restart, one SumUp login each on a single affiliate key. Spreading the
+     * kiosks over [SPREAD_MINUTES] minutes removes that burst.
+     *
+     * Derived from a stable seed, not drawn at random each night, so a kiosk
+     * always runs at the same minute and its behaviour stays predictable.
+     * `String.hashCode` is specified by the Java language, so the minute is
+     * the same across app versions and devices. A blank seed gives 0.
+     */
+    fun offsetMinutesFor(seed: String): Int =
+        if (seed.isBlank()) 0 else Math.floorMod(seed.hashCode(), SPREAD_MINUTES)
+
+    /**
+     * Offset for a kiosk: its kiosk code (which survives a reinstall) or, when
+     * none is set yet, its random install id.
+     */
+    fun offsetMinutesFor(kioskCode: String, installId: String): Int =
+        offsetMinutesFor(kioskCode.ifBlank { installId })
+
+    /**
+     * Real elapsed millis from [nowMs] until the next [HOUR]:00 plus
+     * [offsetMinutes] **local wall clock**, always strictly in the future.
      *
      * Computed between *instants*, not between `LocalDateTime`s, and that
      * distinction is the whole point. `delay()` counts real elapsed time, so a
@@ -41,15 +67,20 @@ object DailyMaintenanceSchedule {
      * already opened, and the caller is standing in it.
      *
      * On a spring-forward night 02:00 does not exist at all; `java.time` maps it
-     * onto 03:00, which is the next real moment the window can open.
+     * onto 03:00, which is the next real moment the window can open (02:15
+     * maps onto 03:15).
      */
-    fun millisUntilNext(nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long {
+    fun millisUntilNext(
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault(),
+        offsetMinutes: Int = 0
+    ): Long {
         val now = Instant.ofEpochMilli(nowMs).atZone(zone)
-        val todayAt = now.toLocalDate().atTime(HOUR, 0).atZone(zone)
+        val todayAt = now.toLocalDate().atTime(HOUR, offsetMinutes).atZone(zone)
         val next = if (now.isBefore(todayAt)) {
             todayAt
         } else {
-            now.toLocalDate().plusDays(1).atTime(HOUR, 0).atZone(zone)
+            now.toLocalDate().plusDays(1).atTime(HOUR, offsetMinutes).atZone(zone)
         }
         return Duration.between(now.toInstant(), next.toInstant()).toMillis()
     }

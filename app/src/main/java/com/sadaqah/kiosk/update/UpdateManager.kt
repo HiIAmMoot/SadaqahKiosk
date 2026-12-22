@@ -203,12 +203,15 @@ class UpdateManager(
         return nextDailyMaintenanceAfter(graceExpiry)
     }
 
-    /** Returns the next 02:00 wall-clock instant at-or-after [fromMillis]. */
+    /** Returns the next maintenance instant (02:00 plus this kiosk's minute) at-or-after [fromMillis]. */
     private fun nextDailyMaintenanceAfter(fromMillis: Long): Long {
         val cal = java.util.Calendar.getInstance().apply {
             timeInMillis = fromMillis
             set(java.util.Calendar.HOUR_OF_DAY, DailyMaintenanceSchedule.HOUR)
-            set(java.util.Calendar.MINUTE, 0)
+            set(
+                java.util.Calendar.MINUTE,
+                DailyMaintenanceSchedule.offsetMinutesFor(settings.kioskCode, settings.installId)
+            )
             set(java.util.Calendar.SECOND, 0)
             set(java.util.Calendar.MILLISECOND, 0)
         }
@@ -300,7 +303,7 @@ class UpdateManager(
         return job
     }
 
-    // ── Daily maintenance (02:00) ──────────────────────────────────────────────
+    // ── Daily maintenance (02:00-02:30) ──────────────────────────────────────────────
 
     suspend fun runDailyMaintenance() {
         checkForUpdate(silent = true).join()

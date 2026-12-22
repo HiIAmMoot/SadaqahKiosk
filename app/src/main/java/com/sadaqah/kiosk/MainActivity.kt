@@ -176,7 +176,7 @@ class MainActivity : FragmentActivity() {
     private var loginInFlight = false
     private var firstFrameDone = false
     private var loginClosedForOutage = false
-    /** The nightly 02:00 maintenance loop. Held so there is exactly one of it
+    /** The nightly maintenance loop (02:00-02:30). Held so there is exactly one of it
      *  (see [scheduleDailyLoginReset]) and so [onDestroy] can stop it. */
     private var dailyMaintenanceJob: Job? = null
     private var connectivityPollJob: Job? = null
@@ -1642,7 +1642,7 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Arms the nightly 02:00 maintenance window, and keeps it armed.
+     * Arms the nightly maintenance window (02:00-02:30, a fixed minute per kiosk), and keeps it armed.
      *
      * **Idempotent by design.** Calling this while the loop is running is a
      * no-op, and that is load-bearing rather than tidy: the loop calls
@@ -1655,9 +1655,9 @@ class MainActivity : FragmentActivity() {
      * **Why it loops.** This used to be armed once and re-armed only from
      * [authenticate], but [performReinit] returns early when there is no
      * network, so it never reached that call. A kiosk that happened to be
-     * offline at 02:00 therefore ran no nightly reinit and installed no updates
+     * offline at its window therefore ran no nightly reinit and installed no updates
      * until its process next started — silently, and for as long as a pinned
-     * kiosk goes without restarting. Being offline at 02:00 now costs one night.
+     * kiosk goes without restarting. Being offline at its window now costs one night.
      *
      * [affiliateKey] is unused by the loop itself ([performReinit] reads the
      * property); it is kept because the single caller already passes it.
@@ -1666,7 +1666,13 @@ class MainActivity : FragmentActivity() {
         if (dailyMaintenanceJob?.isActive == true) return
         dailyMaintenanceJob = lifecycleScope.launch {
             while (isActive) {
-                delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis()))
+                // Read from the current settings each pass, so a kiosk code set
+                // later applies from the next night.
+                val offsetMinutes = DailyMaintenanceSchedule.offsetMinutesFor(
+                    settings.kioskCode, settings.installId
+                )
+                Log.i("NightlyRefresh", "Next maintenance at 02:%02d".format(offsetMinutes))
+                delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis(), offsetMinutes = offsetMinutes))
 
                 // A kiosk that sat in its screensaver all evening gets its pin
                 // checked here at least once a day. Nobody unpins by hand to

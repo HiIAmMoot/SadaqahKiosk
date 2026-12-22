@@ -38,7 +38,7 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Auto-start on boot**: launches automatically when the device powers on
 - **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner
 - **Screensaver** after configurable idle timeout
-- **Auto-reinitialise** at 02:00 daily to keep the SumUp session fresh
+- **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh
 - Responsive layout — tuned for Lenovo M9 tablet (800 dp portrait), scales to any Android device
 
 ---
@@ -289,10 +289,10 @@ The app can update itself directly from a GitHub releases feed — no Play Store
 
 End-to-end:
 
-1. **Check.** The app polls the configured GitHub repository's `/releases` API ~30 s after startup, again at 02:00 every day, and on demand when the operator opens Settings. Unauthenticated, 60 requests/hour (plenty for daily polling).
+1. **Check.** The app polls the configured GitHub repository's `/releases` API ~30 s after startup, again every night between 02:00 and 02:30 (a fixed minute per kiosk), and on demand when the operator opens Settings. Unauthenticated, 60 requests/hour (plenty for daily polling).
 2. **Filter.** Releases must be non-draft, tagged as semver (`v1.3.0`, `1.3.5`, `1.3.5-preview`, …), and have an `.apk` asset attached. Versions below `1.3.0` (the first release with this update system) are excluded. So are versions on a different `major.minor` track than what's installed — see [The versionCode convention](#the-versioncode-convention) below. Previews are listed but never auto-installed — see [Preview releases](#preview-releases).
 3. **Notify (optional).** A red dot appears next to the gear icon on the donation screen, plus a row in Settings → Updates showing `Latest: vX.Y.Z`. Hideable via the **Hide update notifications** toggle.
-4. **Download (background).** During the 02:00 maintenance window, when auto-update is enabled, the target APK is fetched silently to the app's private cache. If a newer release appears mid-grace, the cached APK is discarded and the new one is fetched.
+4. **Download (background).** During the nightly maintenance window (02:00-02:30), when auto-update is enabled, the target APK is fetched silently to the app's private cache. If a newer release appears mid-grace, the cached APK is discarded and the new one is fetched.
 5. **Validate.** Before installing, the new APK is checked:
    - Same `packageName` as the installed app (`com.sadaqah.kiosk`)
    - Not a versionCode downgrade
@@ -305,8 +305,8 @@ End-to-end:
 
 | Setting                      | Behaviour                                                                                                                                                  |
 |------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Auto-update **on**, target **Latest** | Update detected → notification shown → after the grace period elapses, install at the next 02:00 window. Settings shows the exact scheduled install date. |
-| Auto-update **on**, target **pinned** (e.g. `1.3.5`) | Install at the next 02:00 window (no grace — pinning is opt-in consent).                                                                                  |
+| Auto-update **on**, target **Latest** | Update detected → notification shown → after the grace period elapses, install at the next nightly window (02:00-02:30). Settings shows the exact scheduled install date. |
+| Auto-update **on**, target **pinned** (e.g. `1.3.5`) | Install at the next nightly window (02:00-02:30) (no grace — pinning is opt-in consent).                                                                                  |
 | Auto-update **off**          | Notifications still appear; install only happens when the operator taps **Install now** in Settings.                                                       |
 | **Install now** (manual)     | Operator taps the badge or the Settings button → biometric prompt → confirmation screen with the changelog → install begins immediately.                   |
 
@@ -326,7 +326,7 @@ Either marker is enough, so ticking GitHub's checkbox and tagging `-preview` are
 
 A preview is **never** chosen automatically. It doesn't resolve as "Latest", doesn't raise the red dot next to the gear icon, and won't be installed by the 02:00 maintenance window. Kiosks left on the default settings will not see it.
 
-To put a preview on a specific kiosk, open **Settings → Updates → Target version** and pin that kiosk to the preview (e.g. `1.3.5-preview`). Pinning is explicit consent, so the pinned kiosk installs it at the next 02:00 window with no grace period — or immediately via **Install now**.
+To put a preview on a specific kiosk, open **Settings → Updates → Target version** and pin that kiosk to the preview (e.g. `1.3.5-preview`). Pinning is explicit consent, so the pinned kiosk installs it at the next nightly window (02:00-02:30) with no grace period — or immediately via **Install now**.
 
 **Preview pins expire by themselves.** A kiosk never has to be collected from preview by hand: as soon as a non-preview release *newer than the pinned preview* appears, the pin resets to **Latest** and the kiosk rejoins the fleet on the normal grace-period schedule.
 
@@ -386,7 +386,7 @@ When this rule is followed, the target-version dropdown in Settings shows all in
 ### Caveats
 
 - **No silent cross-track downgrades.** As above — `1.5.X` won't be able to auto-revert to `1.4.X`. Recovery requires a USB flash. Pick minor versions deliberately.
-- **The 02:00 maintenance window** is the only time auto-update installs unattended. If the device is off or offline at 02:00, the install is deferred to the following day.
+- **The nightly maintenance window (02:00-02:30)** is the only time auto-update installs unattended. If the device is off or offline in its window, the install is deferred to the following day.
 - **Signature pinning is the security boundary.** The skip-signature toggle exists only for forking the project to a new keystore. Anything more subtle (e.g. a malicious mirror keeping the same package name but a different signing cert) is rejected by default.
 - **Battery/network preflight is strict.** A device below 30% battery will keep deferring nightly until charged.
 - **GitHub rate limit.** 60 unauthenticated requests/hour per IP. A single device running normal cadence is nowhere near that, but mass repeated manual checks across a fleet can run into it.
