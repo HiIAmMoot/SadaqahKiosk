@@ -15,9 +15,10 @@ object NightlyRefreshPolicy {
         val updating: Boolean,
         val editingSettings: Boolean,
         val maintenanceActive: Boolean,
+        val paymentOpen: Boolean,
     )
 
     fun shouldRestart(i: Inputs): Boolean =
         !i.testMode && i.loggedIn && i.online &&
-            !i.updating && !i.editingSettings && !i.maintenanceActive
+            !i.updating && !i.editingSettings && !i.maintenanceActive && !i.paymentOpen
 }

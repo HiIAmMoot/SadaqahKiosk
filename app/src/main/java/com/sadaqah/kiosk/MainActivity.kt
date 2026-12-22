@@ -165,6 +165,8 @@ class MainActivity : FragmentActivity() {
     private var pinVerifyJob: Job? = null
     /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
     private var manualUnpinHold = false
+    /** True from the moment SumUp's checkout opens until its result arrives. */
+    private var checkoutOpen = false
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -958,6 +960,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == 3) checkoutOpen = false
         if (requestCode == 1) {
             loginInFlight = false
             startupLoginWaiting = false
@@ -1686,6 +1689,14 @@ class MainActivity : FragmentActivity() {
                 Log.i("NightlyRefresh", "Next maintenance at 02:%02d".format(offsetMinutes))
                 delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis(), offsetMinutes = offsetMinutes))
 
+                // An install or restart now would lose an open payment's result.
+                var waited = 0L
+                if (checkoutOpen) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
+                while (CheckoutWait.keepWaiting(checkoutOpen, waited)) {
+                    delay(CheckoutWait.POLL_MS)
+                    waited += CheckoutWait.POLL_MS
+                }
+
                 // A kiosk that sat in its screensaver all evening gets its pin
                 // checked here at least once a day. Nobody unpins by hand to
                 // keep it open overnight, so a forgotten manual unpin ends too.
@@ -1716,6 +1727,7 @@ class MainActivity : FragmentActivity() {
                         updating = showUpdatingOverlay,
                         editingSettings = isEditingSettings,
                         maintenanceActive = maintenanceReason != null,
+                        paymentOpen = checkoutOpen,
                     )
                 )
                 if (refresh) {
@@ -1816,6 +1828,7 @@ class MainActivity : FragmentActivity() {
         }
 
         val payment = paymentBuilder.build()
+        checkoutOpen = true
         SumUpAPI.checkout(this@MainActivity, payment, 3)
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
     }

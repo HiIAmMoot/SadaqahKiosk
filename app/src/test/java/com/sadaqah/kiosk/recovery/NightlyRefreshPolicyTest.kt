@@ -13,7 +13,8 @@ class NightlyRefreshPolicyTest {
         updating: Boolean = false,
         editingSettings: Boolean = false,
         maintenanceActive: Boolean = false,
-    ) = NightlyRefreshPolicy.Inputs(testMode, loggedIn, online, updating, editingSettings, maintenanceActive)
+        paymentOpen: Boolean = false,
+    ) = NightlyRefreshPolicy.Inputs(testMode, loggedIn, online, updating, editingSettings, maintenanceActive, paymentOpen)
 
     @Test
     fun aLoggedInOnlineIdleKioskRestarts() {
@@ -51,5 +52,11 @@ class NightlyRefreshPolicyTest {
     @Test
     fun aMaintenanceScreenIsNotInterrupted() {
         assertFalse(NightlyRefreshPolicy.shouldRestart(inputs(maintenanceActive = true)))
+    }
+
+    /** A restart would kill the donor's result and history line. */
+    @Test
+    fun anOpenPaymentIsNotInterrupted() {
+        assertFalse(NightlyRefreshPolicy.shouldRestart(inputs(paymentOpen = true)))
     }
 }
