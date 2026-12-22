@@ -291,6 +291,9 @@ class MainActivity : FragmentActivity() {
 
     var settings: Settings by mutableStateOf(Settings())
     var isLoggedIn by mutableStateOf(false)
+    /** True only while the automatic start-up login waits for SumUp's answer; swaps the
+     *  login screen for the plain start-up screen. Cleared by every path that ends the attempt. */
+    var startupLoginWaiting by mutableStateOf(false)
     var affiliateKey by mutableStateOf("")
     /** The key stored in prefs ("affiliate_key"), not the text being typed; drives AffiliateKeyRules. */
     var savedAffiliateKey by mutableStateOf("")
@@ -767,6 +770,7 @@ class MainActivity : FragmentActivity() {
 
                 AppUI(
                     isLoggedIn = isLoggedIn,
+                    startupLoginWaiting = startupLoginWaiting,
                     isEditingSettings = isEditingSettings,
                     isPickingColor = isPickingColor,
                     onToggleSettings = { onToggleSettings() },
@@ -948,13 +952,16 @@ class MainActivity : FragmentActivity() {
             heartbeat = { UpdateWatchdogReceiver.recordHeartbeat(this) },
             afterFirstFrame = {
                 firstFrameDone = true
-                if (loginAfterFirstFrame) authenticate(affiliateKey)
+                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true)
             }
         )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == 1) loginInFlight = false
+        if (requestCode == 1) {
+            loginInFlight = false
+            startupLoginWaiting = false
+        }
         val strings = TranslationManager.currentStrings()
 
         Log.d("ActivityResult", "requestCode=$requestCode resultCode=$resultCode")
@@ -1256,10 +1263,10 @@ class MainActivity : FragmentActivity() {
         Log.d("ScreenPin", "App unpinned")
     }
 
-    fun startPairingUnpin() {
+    fun startPairingUnpin(showBars: Boolean = true) {
         autoPinJob?.cancel()
         stopAppPinning()
-        showSystemBars()
+        if (showBars) showSystemBars()
         pairingUnpinJob?.cancel()
         pairingUnpinJob = lifecycleScope.launch {
             while (true) {
@@ -1494,7 +1501,7 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    fun authenticate(affiliateKey: String, silent: Boolean = false) {
+    fun authenticate(affiliateKey: String, silent: Boolean = false, startup: Boolean = false) {
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -1516,7 +1523,9 @@ class MainActivity : FragmentActivity() {
         if (silent) {
             silentLoginWatchdogJob?.cancel()
         } else {
-            startPairingUnpin()
+            // The automatic start-up login stays quiet: no system bars. The unpin itself still
+            // runs so SumUp's real login form is usable if its saved credentials are gone.
+            startPairingUnpin(showBars = !startup)
         }
         // If openLoginActivity ever returns without launching, the watchdog
         // below arms a label that finishActivity cannot clear — and the next
@@ -1536,6 +1545,7 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        if (startup) startupLoginWaiting = true
         interactiveLoginTimeoutJob?.cancel()
         if (!silent) {
             // An open login screen keeps the kiosk unpinned (pairing unpin);
@@ -1549,6 +1559,8 @@ class MainActivity : FragmentActivity() {
                     syntheticCloseLogin = PinPolicy.LOGIN_TIMEOUT_LABEL
                     finishActivity(1)
                 }
+                // Backstop: never leave the plain start-up screen up if no result arrives.
+                startupLoginWaiting = false
             }
         }
         if (silent) {
@@ -2200,7 +2212,7 @@ class MainActivity : FragmentActivity() {
                         val storedKey = prefs.getString("affiliate_key", null)
                         if (storedKey.isNullOrEmpty()) return@launch
                         if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
-                            authenticate(storedKey)
+                            authenticate(storedKey, startup = true)
                         }
                     }
                 }
@@ -3600,6 +3612,7 @@ class MainActivity : FragmentActivity() {
         // attempt will still prompt for SumUp credentials.
         SumUpAPI.logout()
         isLoggedIn = false
+        startupLoginWaiting = false
         autoLoginPending = false
         isCardReaderConnected = false
         firstLogIn = true
@@ -3625,6 +3638,7 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun AppUI(
     isLoggedIn: Boolean,
+    startupLoginWaiting: Boolean,
     isEditingSettings: Boolean,
     isPickingColor: Boolean,
     onToggleSettings: () -> Unit,
@@ -3843,6 +3857,8 @@ fun AppUI(
             settings = settings,
             onOpenSettings = onOfflineSettingsClick
         )
+    } else if (StartupScreenPolicy.showStartingScreen(isLoggedIn, startupLoginWaiting)) {
+        StartingScreen(settings = settings)
     } else if (!isLoggedIn) {
         AffiliateLoginScreen(
             affiliateKey = affiliateKey,
