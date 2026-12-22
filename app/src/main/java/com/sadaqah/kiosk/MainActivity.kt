@@ -70,6 +70,7 @@ import java.time.Instant
 import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
 import com.sumup.merchant.reader.api.SumUpPayment
+import com.sumup.merchant.reader.models.SavedCardReaderDetailsResult
 import com.sumup.merchant.reader.ReaderModuleCoreState
 import com.sumup.reader.sdk.api.SumUpState
 import kotlinx.coroutines.CancellationException
@@ -1014,14 +1015,21 @@ class MainActivity : FragmentActivity() {
                     restartManager.clearReinitFailures()
                     scheduleRestartCounterReset()
                     if (firstLogIn) {
-                        connectCardReader()
                         firstLogIn = false
-                        // connectCardReader() returns early (Bluetooth off,
-                        // offline) without opening the reader page that would
-                        // otherwise end this login's pairing unpin.
-                        if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                        if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
+                            connectCardReader()
+                            // connectCardReader() returns early (Bluetooth off,
+                            // offline) without opening the reader page that would
+                            // otherwise end this login's pairing unpin.
+                            if (PinPolicy.endPairingAfterFirstLogin(readerPageOpening = isConnectingCardReader)) {
+                                stopPairingUnpin()
+                                scheduleAutoPinIfReady()
+                            }
+                        } else {
+                            Log.d("SumUpReader", "Paired reader saved — waking it instead of opening the reader page")
                             stopPairingUnpin()
                             scheduleAutoPinIfReady()
+                            prepareCardReader()
                         }
                     } else {
                         stopPairingUnpin()
@@ -1571,6 +1579,14 @@ class MainActivity : FragmentActivity() {
         }
         Log.d("SumUpTest", "Login started (silent=$silent)...")
         scheduleDailyLoginReset(affiliateKey)
+    }
+
+    /** Whether SumUp has a paired card reader saved; null if the SDK could not answer. */
+    private fun hasSavedCardReader(): Boolean? = try {
+        SumUpAPI.getSavedCardReaderDetails() is SavedCardReaderDetailsResult.SavedCardReaderDetails
+    } catch (e: Exception) {
+        Log.w("SumUpReader", "Saved reader check failed: ${e.message}")
+        null
     }
 
     fun connectCardReader() {
