@@ -1001,6 +1001,9 @@ class MainActivity : FragmentActivity() {
                     Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
+                    // The network may have returned before this close arrived; the
+                    // retry then found loginInFlight still set and gave up.
+                    if (isNetworkAvailable && autoLoginPending && !isLoggedIn) scheduleStartupLoginRetry()
                 } else if (!isNetworkAvailable) {
                     Log.d("SumUpLogin", "Login result while offline — suppressing")
                     stopPairingUnpin()
@@ -2203,6 +2206,19 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Retries the automatic start-up login shortly after the network is back. */
+    private fun scheduleStartupLoginRetry() {
+        loginRetryJob?.cancel()
+        loginRetryJob = lifecycleScope.launch {
+            delay(2000L)
+            val storedKey = prefs.getString("affiliate_key", null)
+            if (storedKey.isNullOrEmpty()) return@launch
+            if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
+                authenticate(storedKey, startup = true)
+            }
+        }
+    }
+
     fun handleNetworkRestored() {
         networkDismissJob?.cancel()
         val wasTracking = networkRecoveryManager.isTrackingOutage
@@ -2220,14 +2236,7 @@ class MainActivity : FragmentActivity() {
                 if (action.retryLogin && !firstFrameDone) {
                     Log.d("NetworkRecovery", "Login retry deferred to first-frame startup")
                 } else if (action.retryLogin) {
-                    loginRetryJob = lifecycleScope.launch {
-                        delay(2000L)
-                        val storedKey = prefs.getString("affiliate_key", null)
-                        if (storedKey.isNullOrEmpty()) return@launch
-                        if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
-                            authenticate(storedKey, startup = true)
-                        }
-                    }
+                    scheduleStartupLoginRetry()
                 }
             }
             NetworkRestoredAction.ResumeNormally -> {
