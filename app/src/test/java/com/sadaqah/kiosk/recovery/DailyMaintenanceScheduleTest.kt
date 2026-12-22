@@ -118,4 +118,82 @@ class DailyMaintenanceScheduleTest {
             }
         }
     }
+
+    // ── Per-kiosk offset ─────────────────────────────────────────────────────
+
+    @Test
+    fun theSameSeedAlwaysGivesTheSameMinute() {
+        assertEquals(
+            DailyMaintenanceSchedule.offsetMinutesFor("nl-fl-dronten-elhak-01"),
+            DailyMaintenanceSchedule.offsetMinutesFor("nl-fl-dronten-elhak-01")
+        )
+    }
+
+    @Test
+    fun theMinuteIsAlwaysInsideTheSpreadWindow() {
+        val seeds = (1..99).map { "nl-xx-city-name-%02d".format(it) } +
+            (1..500).map { java.util.UUID.randomUUID().toString() }
+        for (seed in seeds) {
+            val m = DailyMaintenanceSchedule.offsetMinutesFor(seed)
+            assertTrue("minute for $seed was $m", m in 0 until DailyMaintenanceSchedule.SPREAD_MINUTES)
+        }
+    }
+
+    @Test
+    fun kioskCodesSpreadOverMoreThanOneMinute() {
+        val minutes = (1..99).map { DailyMaintenanceSchedule.offsetMinutesFor("nl-xx-city-name-%02d".format(it)) }.toSet()
+        assertTrue("expected a spread, got $minutes", minutes.size > 10)
+    }
+
+    @Test
+    fun aBlankSeedGivesMinuteZero() {
+        assertEquals(0, DailyMaintenanceSchedule.offsetMinutesFor(""))
+        assertEquals(0, DailyMaintenanceSchedule.offsetMinutesFor("   "))
+    }
+
+    @Test
+    fun theKioskCodeWinsAndTheInstallIdIsTheFallback() {
+        assertEquals(
+            DailyMaintenanceSchedule.offsetMinutesFor("code-1"),
+            DailyMaintenanceSchedule.offsetMinutesFor("code-1", "some-uuid")
+        )
+        assertEquals(
+            DailyMaintenanceSchedule.offsetMinutesFor("some-uuid"),
+            DailyMaintenanceSchedule.offsetMinutesFor("", "some-uuid")
+        )
+        assertEquals(0, DailyMaintenanceSchedule.offsetMinutesFor("", ""))
+    }
+
+    @Test
+    fun withAnOffsetTheWindowOpensThatManyMinutesAfterTwo() {
+        assertEquals(5 * 60 * 1000L, DailyMaintenanceSchedule.millisUntilNext(at(2026, 9, 7, 2, 10), utc, 15))
+    }
+
+    @Test
+    fun exactlyAtTheOffsetWindowItWaitsAFullDay() {
+        assertEquals(hours(24), DailyMaintenanceSchedule.millisUntilNext(at(2026, 9, 7, 2, 15), utc, 15))
+    }
+
+    @Test
+    fun afterTheOffsetWindowTheNextOneIsTomorrowAtTheSameMinute() {
+        assertEquals(
+            hours(24) - 5 * 60 * 1000L,
+            DailyMaintenanceSchedule.millisUntilNext(at(2026, 9, 7, 2, 20), utc, 15)
+        )
+    }
+
+    /**
+     * 02:15 does not exist on the spring-forward morning; java.time maps the
+     * gap forward by its length, so the window opens at 03:15 CEST, which is
+     * 01:15 UTC. From 02:15 CET (01:15 UTC) the day before that is 24h.
+     */
+    @Test
+    fun anOffsetWindowInTheSpringForwardGapLandsAtQuarterPastThree() {
+        val wait = DailyMaintenanceSchedule.millisUntilNext(at(2026, 3, 28, 2, 15, 0, amsterdam), amsterdam, 15)
+        assertEquals(hours(24), wait)
+        assertEquals(
+            at(2026, 3, 29, 3, 15, 0, amsterdam),
+            at(2026, 3, 28, 2, 15, 0, amsterdam) + wait
+        )
+    }
 }
