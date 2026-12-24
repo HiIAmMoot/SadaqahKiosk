@@ -172,6 +172,15 @@ internal suspend fun holdForInstall(
     }
 }
 
+/**
+ * True when [target] can be installed silently over [current].
+ *
+ * All releases of one major version share a `versionCode`, so any minor or patch of it is a
+ * reinstall to Android, older ones included. A higher major is an upgrade. A lower major is a
+ * versionCode downgrade: Android refuses it, and the watchdog couldn't roll back from one.
+ */
+internal fun isInstallable(target: SemVer, current: SemVer): Boolean = target.major >= current.major
+
 fun parseGitHubRepoUrl(url: String): RepoCoords? {
     val cleaned = url.trim().removeSuffix("/").removeSuffix(".git")
     val regex = Regex("^https?://(?:www\\.)?github\\.com/([^/\\s]+)/([^/\\s]+)$")
@@ -282,26 +291,6 @@ class UpdateManager(
 
     private fun repoCoords(): RepoCoords? = parseGitHubRepoUrl(settings.updateRepoUrl)
 
-    /**
-     * True when [target] can be installed silently from the current build.
-     *
-     * Our release convention is that all releases sharing the same
-     * `major.minor` also share the same `versionCode` — so installing any
-     * `1.3.X` from any other `1.3.Y` is treated by Android as a reinstall, not
-     * a downgrade. Cross-track changes (`1.3.X → 1.4.X`) bump versionCode.
-     *
-     * As a result:
-     *   - Same `(major, minor)` → reinstall (allowed, exact patch level chosen)
-     *   - Higher `(major, minor)` → upgrade (allowed)
-     *   - Lower `(major, minor)` → real versionCode downgrade (blocked — Android
-     *     won't accept it, and the watchdog couldn't roll back from one either)
-     */
-    private fun isInstallable(target: SemVer): Boolean {
-        if (target.major != currentVersion.major) return target.major > currentVersion.major
-        if (target.minor != currentVersion.minor) return target.minor > currentVersion.minor
-        return true // same major.minor — any patch level is a reinstall
-    }
-
     /** Cancels all in-flight work. Must be called from the owning Activity's onDestroy. */
     fun dispose() {
         scope.cancel()
@@ -372,12 +361,11 @@ class UpdateManager(
                     return@launch
                 }
                 // Eligible = anything we could actually install on this device.
-                // Patch-level "downgrades" within the same major.minor track are
-                // fine because they share versionCode (Android sees them as
-                // reinstalls). Cross-track downgrades stay blocked.
+                // Older releases of the same major are fine, they share versionCode
+                // (Android sees them as reinstalls). Lower majors stay blocked.
                 val eligible = all
                     .filter { it.version >= MIN_AUTO_UPDATE_VERSION }
-                    .filter { isInstallable(it.version) }
+                    .filter { isInstallable(it.version, currentVersion) }
                     .sortedByDescending { it.version }
                 availableReleases = eligible
 
@@ -545,20 +533,20 @@ class UpdateManager(
         // True from the commit until the installer reports a failure.
         var installMayHappen = false
         try {
-            // Safety net for stale pins to a different major.minor track that
-            // would slip past the dropdown filter.
-            if (!isInstallable(target.version)) {
-                Log.w("UpdateManager", "Cross-track downgrade refused — target=${target.version} current=$currentVersion")
+            // Safety net for stale pins to a lower major that would slip past
+            // the dropdown filter.
+            if (!isInstallable(target.version, currentVersion)) {
+                Log.w("UpdateManager", "Downgrade to a lower major refused — target=${target.version} current=$currentVersion")
                 onNotification(UpdateNotification.InstallFailed("downgrade_blocked"))
                 state = UpdateState.Idle
                 withContext(Dispatchers.Main) { onFinishInstall() }
                 return
             }
 
-            // Within the same major.minor track the new APK shares versionCode
+            // Within the same major the new APK shares versionCode
             // with the installed one, so the validator's `newCode < installedCode`
             // check passes without needing allowDowngrade. If a build accidentally
-            // bumped versionCode within a track, this keeps validation strict.
+            // bumped versionCode within a major, this keeps validation strict.
             val validation = validator.validate(
                 apkFile = apkFile,
                 allowDowngrade = false,

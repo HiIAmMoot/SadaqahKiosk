@@ -292,7 +292,7 @@ The app can update itself directly from a GitHub releases feed — no Play Store
 End-to-end:
 
 1. **Check.** The app polls the configured GitHub repository's `/releases` API ~30 s after startup, again every night between 02:00 and 02:30 (a fixed minute per kiosk), and on demand when the operator opens Settings. Unauthenticated, 60 requests/hour (plenty for daily polling).
-2. **Filter.** Releases must be non-draft, tagged as semver (`v1.3.0`, `1.3.5`, `1.3.5-preview`, …), and have an `.apk` asset attached. Versions below `1.3.0` (the first release with this update system) are excluded. So are versions on a different `major.minor` track than what's installed — see [The versionCode convention](#the-versioncode-convention) below. Previews are listed but never auto-installed — see [Preview releases](#preview-releases).
+2. **Filter.** Releases must be non-draft, tagged as semver (`v1.3.0`, `1.3.5`, `1.3.5-preview`, …), and have an `.apk` asset attached. Versions below `1.3.0` (the first release with this update system) are excluded. So are versions of a lower major than what's installed — see [The versionCode convention](#the-versioncode-convention) below. Previews are listed but never auto-installed — see [Preview releases](#preview-releases).
 3. **Notify (optional).** A red dot appears next to the gear icon on the donation screen, plus a row in Settings → Updates showing `Latest: vX.Y.Z`. Hideable via the **Hide update notifications** toggle.
 4. **Download (background).** During the nightly maintenance window (02:00-02:30), when auto-update is enabled, the target APK is fetched silently to the app's private cache. If a newer release appears mid-grace, the cached APK is discarded and the new one is fetched.
 5. **Validate.** Before installing, the new APK is checked:
@@ -356,7 +356,7 @@ The comparison is against the preview, not against the newest stable, so pinning
 
 A pin to a stable version never expires; it stays until an operator changes it.
 
-> **Note:** preview builds must still follow [the versionCode convention](#the-versioncode-convention) — `1.3.5-preview` shares versionCode 15 with the rest of the `1.3.x` track. A preview on a *new* minor track can't be rolled back to the old track.
+> **Note:** preview builds must still follow [the versionCode convention](#the-versioncode-convention) — `1.3.5-preview` shares versionCode 15 with the rest of the `1.3.x` track. A preview of a *new* major that carries a higher versionCode can't be rolled back to the old major.
 
 > **Requires 1.3.5 or later.** Builds before `1.3.5` can't parse a pre-release tag at all — they silently ignore any release tagged `-preview`, which is safe but means those kiosks can't be pinned to one. Ship `1.3.5` to the fleet before relying on previews.
 
@@ -394,15 +394,15 @@ This looks like a violation of the rule above and is the point. A preview is the
 | `2.1.x`                    | 16          |                                                                                                      |
 
 Why it matters:
-- **Watchdog rollback works** when a crashing update has the same versionCode as the backup APK. If a patch in the same minor track is broken, the watchdog can recover the kiosk autonomously.
+- **Watchdog rollback works** when a crashing update has the same versionCode as the backup APK. If a release of the same major is broken, the watchdog can recover the kiosk autonomously.
 - **Cross-track upgrades still work** (`1.4.x → 1.5.0`) because `1.5.0` has a higher versionCode — that's a real upgrade and Android accepts it. `1.3.x → 1.4.0` works too: same versionCode, so Android treats it as a reinstall.
-- **Cross-track downgrades don't work** by design. Once you ship a `1.5.0` to a device, you can't auto-roll-back to `1.4.X`. Plan minor cuts accordingly.
+- **Downgrades to a lower major don't work** by design. Once a device is on `2.x`, it can't auto-roll-back to `1.x`. Plan major cuts accordingly.
 
-When this rule is followed, the target-version dropdown in Settings shows all installable patches: every release in the same `major.minor` track as the current install, plus any higher-track releases as forward upgrades. Releases on lower tracks are hidden. Previews appear in this dropdown too, so they can be pinned by hand.
+When this rule is followed, the target-version dropdown in Settings shows all installable patches: every release of the installed major, older ones included, plus any higher-major releases as forward upgrades. Releases of lower majors are hidden. Previews appear in this dropdown too, so they can be pinned by hand.
 
 ### Caveats
 
-- **No silent cross-track downgrades.** As above — `1.5.X` won't be able to auto-revert to `1.4.X`. Recovery requires a USB flash. Pick minor versions deliberately.
+- **No silent downgrades to a lower major.** As above, `2.x` won't be able to auto-revert to `1.x`. Recovery requires a USB flash. Pick major versions deliberately.
 - **The nightly maintenance window (02:00-02:30)** is the only time auto-update installs unattended. If the device is off or offline in its window, the install is deferred to the following day.
 - **Signature pinning is the security boundary.** The skip-signature toggle exists only for forking the project to a new keystore. Anything more subtle (e.g. a malicious mirror keeping the same package name but a different signing cert) is rejected by default.
 - **Battery/network preflight is strict.** A device below 30% battery will keep deferring nightly until charged.
