@@ -592,21 +592,23 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Sixteen kinds, with a fixed severity each. Reference for query authors, not a
+Eighteen kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
 |---|---|---|---|
-| `crash` | error | An uncaught exception reaches the handler | `thread`, `main` |
+| `crash` | error | An uncaught exception reaches the handler | `thread`, `main`, `exception_message` |
 | `restart_triggered` | error | Repeated failures crossed the auto-restart threshold | `reason`, `outcome` (`restarted` or `gave_up`) |
-| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in | `age_ms` since the last real login |
-| `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `message`, `closed_by` |
-| `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `message`, `closed_by` |
-| `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
-| `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `message` |
-| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | `checkout_id`, `amount`, `currency` |
-| `checkout_interrupted` | warn | The app started again while a checkout was still open; the donor may have been charged | `checkout_id`, `amount`, `currency` |
-| `checkout_status_unknown` | warn | SumUp could not say whether the payment went through (code 15) | `checkout_id`, `amount`, `currency` |
+| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in | `age_ms` since the last real login, context |
+| `sumup_login` | info | SumUp answered a login; at most one per `trigger` every 10 minutes | `sdk_code`, `silent`, `trigger` (`startup`, `nightly_restart`, `reinit`, `recovery`, `backoff`, `manual`), `since_last_fresh_login_s`, `duration_ms`, `closed_by` |
+| `sumup_session_restart` | warn | The app restarted itself for a fresh SumUp session | `reason` (`nightly`, `owed`, `session_lost`), `session_age_s`, context |
+| `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `cause`, `closed_by`, context |
+| `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `cause`, `closed_by`, context |
+| `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by`, context |
+| `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `cause`, context |
+| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | `checkout_id`, `amount`, `currency`, context |
+| `checkout_interrupted` | warn | The app started again while a checkout was still open; the donor may have been charged | `checkout_id`, `amount`, `currency`, context |
+| `checkout_status_unknown` | warn | SumUp could not say whether the payment went through (code 15) | `checkout_id`, `amount`, `currency`, context |
 | `bluetooth_watchdog_fired` | warn | The watchdog switched Bluetooth back on | `off_ms` |
 | `network_outage` | warn | An outage exceeded the configured threshold | `downtime_ms`, `threshold_ms` |
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |
@@ -614,7 +616,20 @@ constraint.
 | `update_rollback` | error | The watchdog restored the backup APK | `outcome`, `from_version` |
 | `kiosk_name` | info | At start, on name or kiosk code change, when analytics is switched on, after a successful **Test connection** | `name` |
 
-`message` carries the SumUp SDK's own error text, redacted and length-bounded.
+"Context" is the kiosk's state at that moment: `sdk_logged_in`, `reader_connected`,
+`bt_on`, `net_validated`, `app_phase` (`grid`, `settings`, `screensaver`, `checkout`
+or `maintenance:<reason>`), `since_login_s`, `since_prepare_s`, `since_bt_cycle_s`,
+`since_screensaver_s`, `uptime_s`, `restart_count` and `result_extras` (the names of
+the fields SumUp returned, not their values). A field that could not be read, or has
+not happened yet, is left out. Where SumUp returned a message there are also
+`msg_phrase` (the known wording it matched, or `other`), `msg_len`, `msg_script`
+(`latin`, `arabic`, `cyrillic` or `other`) and `sumup_message`.
+
+`sumup_message` is SumUp's own error text, and `exception_message` the text of a
+crash's exceptions. Both have the affiliate key and long token-like runs blanked,
+control characters removed and are cut at 300 characters. SumUp's wording can
+include a SumUp transaction reference. To stop sending both, set
+`DiagnosticEvents.INCLUDE_SUMUP_TEXT` to `false` and build your own release.
 `closed_by` is present only when the app itself closed the SumUp page, for example
 a screensaver or a pairing timeout; its absence is what marks a genuine
 operator-facing failure. `detail` and `stack_trace` are absent rather than null
@@ -793,7 +808,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of sixteen kinds, listed under [Analytics](#analytics) |
+| `kind` | One of eighteen kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |
@@ -807,8 +822,9 @@ Activation records, written when **Test connection** first succeeds:
 | `terms_url` | Same, for terms |
 
 The `detail` object is structured JSON, not a log line. It carries thread names, restart
-reasons, downtime in milliseconds, version strings, SumUp result codes, on some
-kinds the SumUp SDK's own error message, and on `kiosk_name` the operator's free-text kiosk name. The full per-kind list is in the
+reasons, downtime in milliseconds, version strings, SumUp result codes, the kiosk's state
+when something with SumUp went wrong, SumUp's own error text, the message of a crash's
+exception, and on `kiosk_name` the operator's free-text kiosk name. The full per-kind list is in the
 [Analytics](#analytics) section.
 
 ### What is never sent
@@ -828,8 +844,9 @@ stays on the device.
 
 ### Crash reports
 
-A crash report carries the exception's stack trace. It is redacted before it is
-written to disk, not before it is sent, because the queue file survives a crash and
+A crash report carries the exception's stack trace (class names and lines) and, as
+`exception_message`, the messages of the exception and its causes. It is redacted
+before it is written to disk, not before it is sent, because the queue file survives a crash and
 could be pulled off a device.
 
 Redaction does two things and no more:
@@ -842,8 +859,8 @@ Redaction does two things and no more:
 The 32-character floor is deliberate: at a lower threshold the redactor destroys
 ordinary class names in every stack trace and the report stops being useful. The consequence is that shorter secrets are not caught,
 and a value containing `/` is measured in the runs between the slashes rather than
-as a whole. Package names, file paths, line numbers, thread names and exception
-messages all survive by design, because they are the reason the trace was collected.
+as a whole. Package names, file paths, line numbers and thread names survive by
+design, because they are the reason the trace was collected.
 
 The trace is then truncated to 8 KB.
 
@@ -856,15 +873,10 @@ transaction id so a payment can be looked up in SumUp's dashboard. It is sent wh
 a checkout ends without a clear answer: no result within 10 minutes, an app
 restart while it was open, or SumUp not knowing whether the money moved.
 
-We stop short of saying it can never appear. Three diagnostic kinds forward the
-SumUp SDK's own error message into `detail` after redaction, and the redactor's
-floor is 32 characters, above the length of a SumUp transaction code. The SDK is a
-pinned closed binary, so nothing in this repository can show what strings it puts
-in an error message. If it ever embeds a transaction code in one, that code would
-reach the diagnostics table.
-
-This is recorded as inferred rather than demonstrated in
-[docs/known-debt.md](docs/known-debt.md), along with what would settle it.
+SumUp's own error text is another matter. Since 2.1.0 diagnostics carry it, as
+`sumup_message`, and SumUp can put a transaction reference in it. A crash report's
+`exception_message` can carry the same. Treat the diagnostics table as data that may
+hold SumUp transaction references.
 
 ### Turning it off
 

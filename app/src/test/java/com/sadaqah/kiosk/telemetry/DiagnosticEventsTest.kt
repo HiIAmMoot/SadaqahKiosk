@@ -96,7 +96,7 @@ class DiagnosticEventsTest {
 
     /**
      * The affiliate key can only reach the stack trace text via a frame's own
-     * class/method name, now that the message is never forwarded (IM-18) — an
+     * class/method name, since messages are not part of the trace — an
      * attacker-influenced class name is far-fetched, but the scrub is
      * belt-and-braces and this pins that it still runs over whatever text
      * classAndFrameTrace does produce.
@@ -546,7 +546,8 @@ class DiagnosticEventsTest {
         assertEquals("unknown", d["cause"].asString)
     }
 
-    // ── IM-12: the vendor message itself must never reach an event ─────────────
+    // ── The classified detail carries no vendor text ──────────────────────────
+    // The text itself is added only by withSumUp; see SumUpDiagnosticsTest.
 
     /**
      * `checkout_no_reader` fires on a FAILED PAYMENT — precisely the moment a
@@ -648,7 +649,7 @@ class DiagnosticEventsTest {
 
     /** The widened rules must not have widened the one thing that matters: a
      *  message shaped like a transaction identifier still has to fall through
-     *  every branch, because the cause is all that leaves the device. */
+     *  every branch, and the classified detail holds none of the text. */
     @Test
     fun aTransactionCodeStillClassifiesAsUnknownAndCarriesNoText() {
         val cause = DiagnosticEvents.classifySumUpFailure("TX-8837120K")

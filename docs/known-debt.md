@@ -109,6 +109,11 @@ warning short of gating it — not a code change alone.
 
 ## ~~The disclosure's "transaction identifiers never sent" claim is not provable from this repo~~ — RESOLVED 2026-11-02
 
+**Reversed in 2.1.0** (founder decision 2026-12-24): SumUp's text is sent again, as
+`sumup_message`, behind `DiagnosticEvents.INCLUDE_SUMUP_TEXT`, and the disclosure no
+longer promises that SumUp transaction identifiers are never sent. The 2026-11-02
+resolution below is history.
+
 **Closed.** The three call sites send only the result `code` and a cause
 from the closed `SumUpFailureCause` set (`DiagnosticEvents.classifySumUpResult`),
 so a transaction code in SumUp's wording has nowhere to go. SumUp's raw message

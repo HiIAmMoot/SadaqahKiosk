@@ -193,6 +193,17 @@ class TranslationsTest {
         }
     }
 
+    /** SumUp's error text is sent since 2.1.0, so no language may still promise that nothing
+     *  of SumUp's transactions is, and each has to say the text goes out. */
+    @Test
+    fun `the disclosure says SumUp's messages are sent`() {
+        Language.entries.forEach { language ->
+            val s = TranslationManager.stringsFor(language)
+            assertFalse("${language.code} still promises it", s.disclosureNeverBody.contains("SumUp"))
+            assertTrue("${language.code} does not say it", s.disclosureSendsHealth.contains("SumUp"))
+        }
+    }
+
     /** The affiliate key settings screen ships in every language, with the approved nl/en wording. */
     @Test
     fun `every language defines the affiliate key texts`() {
