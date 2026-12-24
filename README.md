@@ -318,6 +318,11 @@ Put a line reading `Hotfix: yes` in the GitHub release notes (on its own, any ca
 - Auto-update still has to be on.
 - Pre-releases are never installed automatically, with or without the line.
 
+Before you publish a hotfix:
+
+- **Test it on one kiosk first.** Publish it as a [preview](#preview-releases), pin that kiosk to the version in **Settings**, and only publish it as Latest once it works there. After that, every kiosk on 2.0.4 or later that follows Latest installs it the same night.
+- **Mark the next release too if it follows closely.** If a normal release comes out while some kiosks may not have the hotfix yet, give it the `Hotfix: yes` line as well. Kiosks only go to the newest release, so the ones that missed the hotfix would otherwise wait the full grace period again.
+
 Preflight gates that block any install path:
 - Not device-owner
 - No internet
