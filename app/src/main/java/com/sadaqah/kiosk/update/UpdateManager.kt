@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -147,6 +148,23 @@ internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolea
     if (paymentBusy()) return false
     start()
     return true
+}
+
+private const val INSTALL_HOLD_POLL_MS = 5_000L
+
+/** Past the watchdog's last check, in case its alarms run late. */
+internal const val INSTALL_HOLD_MAX_MS = (UpdateWatchdogDecision.MAX_PENDING_CHECKS + 2) * 60_000L
+
+/**
+ * Waits while a committed install without a status may still replace this process, so no
+ * payment starts that it would cut off.
+ */
+internal suspend fun holdForInstall(pending: () -> Boolean, sleep: suspend (Long) -> Unit) {
+    var waited = 0L
+    while (waited < INSTALL_HOLD_MAX_MS && pending()) {
+        sleep(INSTALL_HOLD_POLL_MS)
+        waited += INSTALL_HOLD_POLL_MS
+    }
 }
 
 fun parseGitHubRepoUrl(url: String): RepoCoords? {
@@ -602,6 +620,12 @@ class UpdateManager(
                     // Left armed: if this still installs and does not start, it is rolled back.
                     Log.w("UpdateManager", "No install status for v${target.version} — watchdog stays armed")
                     onNotification(UpdateNotification.InstallFailed("status_unknown"))
+                    // The updating screen stays over the grid until the watchdog is done
+                    // with it, unless the install replaces this process first.
+                    holdForInstall(
+                        pending = { UpdateWatchdogReceiver.isInstallPending(context) },
+                        sleep = { delay(it) }
+                    )
                     state = UpdateState.Idle
                     withContext(Dispatchers.Main) { onFinishInstall() }
                 }
