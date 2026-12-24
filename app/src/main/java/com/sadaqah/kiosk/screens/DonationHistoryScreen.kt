@@ -59,7 +59,6 @@ fun DonationHistoryScreen(
     val strings = rememberStrings()
     val border = Color(settings.buttonBorderColor)
     val button = Color(settings.buttonColor)
-    val currencySymbol = getCurrencySymbol(settings.currency)
 
     var timeframe by remember { mutableStateOf(Timeframe.LAST_7_DAYS) }
     var refreshKey by remember { mutableStateOf(0) }
@@ -77,14 +76,14 @@ fun DonationHistoryScreen(
     var showResetConfirm by remember { mutableStateOf(false) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    val summary = remember(entries, timeframe, settings.donationStatsStartedAtMs) {
-        DonationStats.summarise(entries, timeframe, settings.donationStatsStartedAtMs)
+    val summaries = remember(entries, timeframe, settings.currency, settings.donationStatsStartedAtMs) {
+        DonationStats.summariseByCurrency(entries, timeframe, settings.currency, settings.donationStatsStartedAtMs)
     }
     val frequency = remember(entries, timeframe, settings.donationStatsStartedAtMs) {
         DonationStats.frequencyTable(entries, timeframe, settings.donationStatsStartedAtMs)
     }
-    val bars = remember(entries, timeframe) {
-        DonationStats.bars(entries, timeframe)
+    val bars = remember(entries, timeframe, settings.currency) {
+        DonationStats.bars(DonationStats.chartEntries(entries, settings.currency), timeframe)
     }
     // Recent-donations table is filtered by the same window as the summary
     // cards / bars / frequency tab so the operator sees only what matches
@@ -199,14 +198,13 @@ fun DonationHistoryScreen(
             Box(modifier = Modifier.weight(1f)) {
                 when (tab) {
                     0 -> OverviewTab(
-                        summary = summary,
+                        summaries = summaries,
                         entries = tableEntries,
                         bars = bars,
                         timeframe = timeframe,
-                        settings = settings,
-                        currencySymbol = currencySymbol
+                        settings = settings
                     )
-                    else -> FrequencyTab(rows = frequency, settings = settings, currencySymbol = currencySymbol)
+                    else -> FrequencyTab(rows = frequency, settings = settings)
                 }
             }
 
@@ -222,7 +220,7 @@ fun DonationHistoryScreen(
                         // Always export the full history regardless of the
                         // displayed timeframe — this is for backups, not the
                         // narrowed view on screen.
-                        val path = DonationCsvExporter.export(context, history.readAll(), settings.currency)
+                        val path = DonationCsvExporter.export(context, history.readAll())
                         if (path != null) {
                             Toast.makeText(context, "${strings.exportCsvSaved}: $path", Toast.LENGTH_LONG).show()
                         } else {
@@ -343,15 +341,17 @@ private fun TabButton(label: String, selected: Boolean, settings: Settings, onCl
 
 @Composable
 private fun OverviewTab(
-    summary: DonationStats.WindowSummary,
+    summaries: List<DonationStats.CurrencySummary>,
     entries: List<DonationHistory.Entry>,
     bars: List<DonationStats.Bar>,
     timeframe: Timeframe,
-    settings: Settings,
-    currencySymbol: String
+    settings: Settings
 ) {
     val strings = rememberStrings()
     val border = Color(settings.buttonBorderColor)
+    // One line per currency; amounts in different currencies are never added up.
+    fun money(of: (DonationStats.WindowSummary) -> BigDecimal): String =
+        summaries.joinToString("\n") { "${recordedSymbol(it.currency)}${of(it.summary).toPlainString()}" }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Summary cards row
@@ -359,18 +359,18 @@ private fun OverviewTab(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(responsiveDp(8.dp))
         ) {
-            SummaryCard(strings.totalLabel, "$currencySymbol${summary.total.toPlainString()}", settings = settings, modifier = Modifier.weight(1f))
-            SummaryCard(strings.countLabel, summary.count.toString(), settings = settings, modifier = Modifier.weight(1f))
-            SummaryCard(strings.averagePerDonation, "$currencySymbol${summary.averagePerDonation.toPlainString()}", settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.totalLabel, money { it.total }, settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.countLabel, summaries.sumOf { it.summary.count }.toString(), settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.averagePerDonation, money { it.averagePerDonation }, settings = settings, modifier = Modifier.weight(1f))
         }
         Spacer(modifier = Modifier.height(responsiveDp(8.dp)))
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(responsiveDp(8.dp))
         ) {
-            SummaryCard(strings.averagePerDay, "$currencySymbol${summary.averagePerDay.toPlainString()}", settings = settings, modifier = Modifier.weight(1f))
-            SummaryCard(strings.averagePerWeek, "$currencySymbol${summary.averagePerWeek.toPlainString()}", settings = settings, modifier = Modifier.weight(1f))
-            SummaryCard(strings.averagePerMonth, "$currencySymbol${summary.averagePerMonth.toPlainString()}", settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.averagePerDay, money { it.averagePerDay }, settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.averagePerWeek, money { it.averagePerWeek }, settings = settings, modifier = Modifier.weight(1f))
+            SummaryCard(strings.averagePerMonth, money { it.averagePerMonth }, settings = settings, modifier = Modifier.weight(1f))
         }
 
         Spacer(modifier = Modifier.height(responsiveDp(12.dp)))
@@ -399,7 +399,7 @@ private fun OverviewTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(longDate(entry.timestampMs), color = border, fontSize = responsiveSp(12.0))
-                        Text("$currencySymbol${entry.amount.toPlainString()}", color = border, fontSize = responsiveSp(12.0), fontWeight = FontWeight.Bold)
+                        Text("${recordedSymbol(entry.currency)}${entry.amount.toPlainString()}", color = border, fontSize = responsiveSp(12.0), fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -408,7 +408,7 @@ private fun OverviewTab(
 }
 
 @Composable
-private fun FrequencyTab(rows: List<DonationStats.FrequencyRow>, settings: Settings, currencySymbol: String) {
+private fun FrequencyTab(rows: List<DonationStats.FrequencyRow>, settings: Settings) {
     val strings = rememberStrings()
     val border = Color(settings.buttonBorderColor)
     Column(modifier = Modifier.fillMaxSize()) {
@@ -429,9 +429,9 @@ private fun FrequencyTab(rows: List<DonationStats.FrequencyRow>, settings: Setti
             ) {
                 items(rows) { row ->
                     Row(modifier = Modifier.fillMaxWidth().padding(vertical = responsiveDp(3.dp))) {
-                        Text("$currencySymbol${row.amount.toPlainString()}", color = border, fontSize = responsiveSp(13.0), modifier = Modifier.weight(1f))
+                        Text("${recordedSymbol(row.currency)}${row.amount.toPlainString()}", color = border, fontSize = responsiveSp(13.0), modifier = Modifier.weight(1f))
                         Text(row.count.toString(), color = border, fontSize = responsiveSp(13.0), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
-                        Text("$currencySymbol${row.total.toPlainString()}", color = border, fontSize = responsiveSp(13.0), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
+                        Text("${recordedSymbol(row.currency)}${row.total.toPlainString()}", color = border, fontSize = responsiveSp(13.0), textAlign = TextAlign.End, modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -527,6 +527,9 @@ private fun ConfirmDialog(
         }
     )
 }
+
+/** "?" for donations recorded before the currency was stored. */
+private fun recordedSymbol(currency: String?): String = currency?.let(::getCurrencySymbol) ?: "?"
 
 // ── Date formatters ──────────────────────────────────────────────────────────
 

@@ -22,22 +22,10 @@ object DonationCsvExporter {
     /**
      * Returns the public URL / display path on success, null on failure.
      */
-    fun export(context: Context, entries: List<DonationHistory.Entry>, currencyCode: String): String? {
+    fun export(context: Context, entries: List<DonationHistory.Entry>): String? {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
         val filename = "SadaqahKiosk_donations_$stamp.csv"
-        val isoFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
-
-        val csv = buildString {
-            append("timestamp,amount,currency\n")
-            for (e in entries) {
-                append(isoFormat.format(Date(e.timestampMs)))
-                append(',')
-                append(e.amount.toPlainString())
-                append(',')
-                append(currencyCode)
-                append('\n')
-            }
-        }
+        val csv = csv(entries)
 
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -48,6 +36,21 @@ object DonationCsvExporter {
         } catch (e: Exception) {
             Log.e(TAG, "export failed: ${e.message}")
             null
+        }
+    }
+
+    fun csv(entries: List<DonationHistory.Entry>): String {
+        val isoFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        return buildString {
+            append("timestamp,amount,currency\n")
+            for (e in entries) {
+                append(isoFormat.format(Date(e.timestampMs)))
+                append(',')
+                append(e.amount.toPlainString())
+                append(',')
+                append(e.currency ?: "unknown")
+                append('\n')
+            }
         }
     }
 

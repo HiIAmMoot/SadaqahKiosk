@@ -1265,7 +1265,7 @@ class MainActivity : FragmentActivity() {
                             ?: return@settle
                         // Append to donation history if tracking is on.
                         if (settings.donationTrackingEnabled) {
-                            donationHistory.append(amount)
+                            donationHistory.append(amount, checkout.currency)
                         }
                         // A sibling of the line above, never nested inside it:
                         // donationTrackingEnabled governs the on-panel history

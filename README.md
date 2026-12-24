@@ -673,7 +673,7 @@ app/src/main/java/com/sadaqah/kiosk/
     └── Color.kt
 ```
 
-Settings are persisted to `SharedPreferences` as JSON (Gson). Donation history lives in app-private internal storage as year-sharded JSON-lines files. The SumUp SDK handles all payment processing; this app never touches card data.
+Settings are persisted to `SharedPreferences` as JSON (Gson). Donation history lives in app-private internal storage as year-sharded JSON-lines files. Each donation keeps the currency it was made in, and totals are shown per currency; donations recorded before that show `?` (`unknown` in the CSV). The SumUp SDK handles all payment processing; this app never touches card data.
 
 ### SumUp SDK version
 
