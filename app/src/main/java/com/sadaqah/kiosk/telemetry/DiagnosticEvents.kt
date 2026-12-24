@@ -344,6 +344,28 @@ object DiagnosticEvents {
     fun secondsSince(sinceMs: Long, nowMs: Long): Long? =
         if (sinceMs <= 0L) null else (nowMs - sinceMs) / 1000
 
+    fun loginDetail(
+        sdkCode: Int,
+        silent: Boolean,
+        trigger: LoginTrigger,
+        sinceFreshLoginS: Long?,
+        durationMs: Long?,
+        closedBy: String?
+    ): String = JsonObject().apply {
+        addProperty("sdk_code", sdkCode)
+        addProperty("silent", silent)
+        addProperty("trigger", trigger.wire)
+        sinceFreshLoginS?.let { addProperty("since_last_fresh_login_s", it) }
+        durationMs?.let { addProperty("duration_ms", it) }
+        if (!closedBy.isNullOrBlank()) addProperty("closed_by", closedBy)
+    }.toString()
+
+    fun sessionRestartDetail(reason: String, context: SumUpContext): String =
+        sumUpContext(context, message = null).apply {
+            addProperty("reason", reason)
+            context.sinceLoginS?.let { addProperty("session_age_s", it) }
+        }.toString()
+
     const val SUMUP_CODE_NO_RESULT = -1
     const val SUMUP_CODE_NOT_LOGGED_IN = 8
     const val SUMUP_CODE_CARD_READER_SETTINGS_OFF = 14

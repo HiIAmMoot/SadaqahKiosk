@@ -106,6 +106,8 @@ private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
 private const val SESSION_RESTART_DELAY_MS = 5_000L
 /** When SumUp last logged in for real, to learn how long its token lives. */
 private const val SUMUP_LOGIN_AT_KEY = "sumup_login_at"
+/** Why the app last restarted itself for a fresh session, for the next start to read. */
+private const val FRESH_SESSION_REASON_KEY = "sumup_fresh_session_reason"
 /** A restart for a fresh SumUp session is still owed; see [SessionRefresh]. */
 private const val SESSION_REFRESH_PENDING_KEY = "sumup_refresh_pending"
 /** The currency of donations recorded before each one stored its own. */
@@ -396,6 +398,11 @@ class MainActivity : FragmentActivity() {
     private var screensaverEndedAt = 0L
     private var readerPreparedAt = 0L
     private var bluetoothCycledAt = 0L
+    /** The login now out with SumUp, for its `sumup_login` row. */
+    private var loginTrigger = LoginTrigger.MANUAL
+    private var loginSilent = false
+    private var loginStartedAt = 0L
+    private val loginReportLimiter = LoginReportLimiter()
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
@@ -557,6 +564,13 @@ class MainActivity : FragmentActivity() {
         // authenticate() carries the same guard internally and was reading the
         // same unloaded value, so neither layer caught it.
         var loginAfterFirstFrame = false
+        // Read once: only the start that follows the restart is that restart's.
+        val startupTrigger = when (prefs.getString(FRESH_SESSION_REASON_KEY, null)) {
+            null -> LoginTrigger.STARTUP
+            "session_lost" -> LoginTrigger.RECOVERY
+            else -> LoginTrigger.NIGHTLY_RESTART
+        }
+        prefs.edit { remove(FRESH_SESSION_REASON_KEY) }
         savedAffiliateKey = prefs.getString("affiliate_key", null).orEmpty()
         // Loaded in test mode too: switching test mode off later lands on a login
         // screen that hides the field, so the key must already be in place.
@@ -1141,7 +1155,7 @@ class MainActivity : FragmentActivity() {
             heartbeat = { UpdateWatchdogReceiver.recordHeartbeat(this) },
             afterFirstFrame = {
                 firstFrameDone = true
-                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true)
+                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true, trigger = startupTrigger)
             }
         )
     }
@@ -1169,6 +1183,7 @@ class MainActivity : FragmentActivity() {
                 cancelSilentLoginWatchdog()
                 interactiveLoginTimeoutJob?.cancel()
                 interactiveLoginTimeoutJob = null
+                reportLoginResult(resultCode, data, closedBy)
                 val loginSucceeded = LoginResult.isLoggedIn(
                     resultCode,
                     data != null,
@@ -1456,7 +1471,7 @@ class MainActivity : FragmentActivity() {
                 reinitMutex.withLock {
                     maintenanceReason = MaintenanceReason.Reinitializing
                     delay(SESSION_RESTART_DELAY_MS)
-                    relaunchForFreshSession()
+                    relaunchForFreshSession("session_lost")
                 }
             }
         } else {
@@ -1513,7 +1528,7 @@ class MainActivity : FragmentActivity() {
         // Touches in SumUp's screens and the Wi-Fi panel don't reach the idle clock.
         if (!due || loginInFlight || isConnectingCardReader || isReconnectingWifi) return
         if (!restartManager.canRestart()) return
-        relaunchForFreshSession()
+        relaunchForFreshSession("owed")
     }
 
     /** A silent login behind the maintenance screen. */
@@ -1522,7 +1537,7 @@ class MainActivity : FragmentActivity() {
             reinitMutex.withLock {
                 maintenanceReason = MaintenanceReason.Reinitializing
                 try {
-                    reauthenticateSilently()
+                    reauthenticateSilently(LoginTrigger.RECOVERY)
                     if (isLoggedIn) prepareCardReader()
                 } catch (c: CancellationException) {
                     throw c
@@ -1550,7 +1565,7 @@ class MainActivity : FragmentActivity() {
         Log.i("SumUpLogin", "Still logged out \u2014 trying the silent login again")
         lifecycleScope.launch {
             reinitMutex.withLock {
-                if (!isLoggedIn) silentLoginAttempt()
+                if (!isLoggedIn) silentLoginAttempt(LoginTrigger.BACKOFF)
                 if (isLoggedIn) prepareCardReader()
             }
         }
@@ -1560,8 +1575,8 @@ class MainActivity : FragmentActivity() {
      * A silent login that waits for SumUp's answer, with one retry. Callers hold the
      * maintenance screen up around it.
      */
-    private suspend fun reauthenticateSilently(): LoginOutcome = SilentLogin.withOneRetry(
-        attempt = { silentLoginAttempt() },
+    private suspend fun reauthenticateSilently(trigger: LoginTrigger): LoginOutcome = SilentLogin.withOneRetry(
+        attempt = { silentLoginAttempt(trigger) },
         mayRetry = {
             isNetworkAvailable && !loginInFlight &&
                 maintenanceReason == MaintenanceReason.Reinitializing
@@ -1569,13 +1584,13 @@ class MainActivity : FragmentActivity() {
         sleep = { delay(it) }
     )
 
-    private suspend fun silentLoginAttempt(): LoginOutcome {
+    private suspend fun silentLoginAttempt(trigger: LoginTrigger): LoginOutcome {
         if (!isNetworkAvailable) return LoginOutcome.Interrupted
         val pending = CompletableDeferred<LoginOutcome>()
         silentLoginResult?.complete(LoginOutcome.Interrupted)
         silentLoginResult = pending
         try {
-            authenticate(affiliateKey, silent = true)
+            authenticate(affiliateKey, silent = true, trigger = trigger)
         } catch (t: Throwable) {
             Log.e("SumUpLogin", "Silent login did not start: ${t::class.java.name}: ${t.message}")
             if (silentLoginResult === pending) silentLoginResult = null
@@ -1666,6 +1681,46 @@ class MainActivity : FragmentActivity() {
         DiagnosticEvents.withSumUp(detail, context, message, affiliateKey.ifBlank { CrashContext.affiliateKey })
     } catch (t: Throwable) {
         detail
+    }
+
+    /** Every login result, so the field shows how long a token lasts. */
+    private fun reportLoginResult(resultCode: Int, data: Intent?, closedBy: String?) {
+        try {
+            val now = SystemClock.elapsedRealtime()
+            if (!loginReportLimiter.allow(loginTrigger, now)) return
+            // Built now: a successful result moves the last login time right after this.
+            val detail = DiagnosticEvents.loginDetail(
+                sdkCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, resultCode) ?: resultCode,
+                silent = loginSilent,
+                trigger = loginTrigger,
+                sinceFreshLoginS = DiagnosticEvents.secondsSince(
+                    prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L), System.currentTimeMillis()
+                ),
+                durationMs = if (loginStartedAt > 0L) now - loginStartedAt else null,
+                closedBy = closedBy
+            )
+            reportDiagnostic(DiagnosticKind.SUMUP_LOGIN, detail = { detail })
+        } catch (t: Throwable) {
+            Log.e("Telemetry", "login result not reported: ${t::class.java.name}")
+        }
+    }
+
+    /** Stored for the next start to send: the process is about to exit. */
+    private fun reportSessionRestart(reason: String) {
+        try {
+            PendingDiagnosticStore(UpdateWatchdogReceiver.prefs(this)).add(
+                listOf(
+                    PendingDiagnostic(
+                        java.util.UUID.randomUUID().toString(),
+                        DiagnosticKind.SUMUP_SESSION_RESTART,
+                        System.currentTimeMillis(),
+                        DiagnosticEvents.sessionRestartDetail(reason, sumUpSnapshot())
+                    )
+                )
+            )
+        } catch (t: Throwable) {
+            Log.e("Telemetry", "session restart not recorded: ${t::class.java.name}")
+        }
     }
 
     /**
@@ -2026,7 +2081,12 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    fun authenticate(affiliateKey: String, silent: Boolean = false, startup: Boolean = false) {
+    fun authenticate(
+        affiliateKey: String,
+        silent: Boolean = false,
+        startup: Boolean = false,
+        trigger: LoginTrigger = LoginTrigger.MANUAL
+    ) {
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -2070,6 +2130,9 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        loginTrigger = trigger
+        loginSilent = silent
+        loginStartedAt = SystemClock.elapsedRealtime()
         if (startup) startupLoginWaiting = true
         interactiveLoginTimeoutJob?.cancel()
         if (!silent) {
@@ -2291,7 +2354,7 @@ class MainActivity : FragmentActivity() {
             // Neither a restart nor the reinit below: both would cut the payment off.
             Log.w("NightlyRefresh", "Payment open \u2014 no restart or reinit tonight")
         } else if (refresh) {
-            relaunchForFreshSession()
+            relaunchForFreshSession("nightly")
         } else {
             Log.d("SumUpDebug", "Scheduled reinit at 2am")
             // Guarded, unlike before: this used to sit outside any try, which
@@ -2564,7 +2627,7 @@ class MainActivity : FragmentActivity() {
             if (paymentBusy()) return@withLock false
             maintenanceReason = MaintenanceReason.Reinitializing
             try {
-                val outcome = reauthenticateSilently()
+                val outcome = reauthenticateSilently(LoginTrigger.REINIT)
                 if (outcome != LoginOutcome.Success) {
                     Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
                     // The login screen takes over, so no payment can start without a session.
@@ -2904,7 +2967,7 @@ class MainActivity : FragmentActivity() {
             val storedKey = prefs.getString("affiliate_key", null)
             if (storedKey.isNullOrEmpty()) return@launch
             if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
-                authenticate(storedKey, startup = true)
+                authenticate(storedKey, startup = true, trigger = LoginTrigger.STARTUP)
             }
         }
     }
@@ -3055,8 +3118,10 @@ class MainActivity : FragmentActivity() {
      * Restart for a fresh SumUp session, nightly (see NightlyRefreshPolicy) or after a checkout
      * lost it. Separate from [hardRestart] so it is not counted again by RestartManager.
      */
-    private fun relaunchForFreshSession() {
-        Log.i("SumUpLogin", "Restarting the app for a fresh SumUp session")
+    private fun relaunchForFreshSession(reason: String) {
+        Log.i("SumUpLogin", "Restarting the app for a fresh SumUp session ($reason)")
+        reportSessionRestart(reason)
+        prefs.edit { putString(FRESH_SESSION_REASON_KEY, reason) }
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }

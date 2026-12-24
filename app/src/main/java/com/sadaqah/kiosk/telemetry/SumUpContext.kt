@@ -20,3 +20,27 @@ data class SumUpContext(
     /** Names of the extras on SumUp's result, never their values. */
     val resultExtras: List<String>? = null
 )
+
+/** What asked for a SumUp login. */
+enum class LoginTrigger {
+    STARTUP, NIGHTLY_RESTART, REINIT, RECOVERY, BACKOFF, MANUAL;
+
+    val wire: String get() = name.lowercase()
+}
+
+/** At most one `sumup_login` row per trigger per ten minutes, so a failing kiosk stays quiet. */
+class LoginReportLimiter {
+    private val reportedAt = mutableMapOf<LoginTrigger, Long>()
+
+    /** @param nowMs a monotonic clock. */
+    fun allow(trigger: LoginTrigger, nowMs: Long): Boolean {
+        val last = reportedAt[trigger]
+        if (last != null && nowMs - last < WINDOW_MS) return false
+        reportedAt[trigger] = nowMs
+        return true
+    }
+
+    private companion object {
+        const val WINDOW_MS = 10 * 60_000L
+    }
+}

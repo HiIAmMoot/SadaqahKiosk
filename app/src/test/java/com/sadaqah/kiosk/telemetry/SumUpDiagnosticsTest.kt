@@ -109,6 +109,39 @@ class SumUpDiagnosticsTest {
     }
 
     @Test
+    fun aLoginResultSaysHowItWasAskedFor() {
+        val detail = parse(
+            DiagnosticEvents.loginDetail(
+                sdkCode = 11, silent = true, trigger = LoginTrigger.NIGHTLY_RESTART,
+                sinceFreshLoginS = 3600, durationMs = 250, closedBy = null
+            )
+        )
+        assertEquals(11, detail["sdk_code"].asInt)
+        assertTrue(detail["silent"].asBoolean)
+        assertEquals("nightly_restart", detail["trigger"].asString)
+        assertEquals(3600, detail["since_last_fresh_login_s"].asInt)
+        assertEquals(250, detail["duration_ms"].asInt)
+        assertNull(detail["closed_by"])
+    }
+
+    @Test
+    fun loginResultsAreReportedOncePerTriggerPerTenMinutes() {
+        val limiter = LoginReportLimiter()
+        assertTrue(limiter.allow(LoginTrigger.BACKOFF, nowMs = 0))
+        assertFalse(limiter.allow(LoginTrigger.BACKOFF, nowMs = 599_999))
+        assertTrue(limiter.allow(LoginTrigger.MANUAL, nowMs = 599_999))
+        assertTrue(limiter.allow(LoginTrigger.BACKOFF, nowMs = 600_000))
+    }
+
+    @Test
+    fun aSessionRestartSaysWhyAndHowOldTheSessionWas() {
+        val detail = parse(DiagnosticEvents.sessionRestartDetail("session_lost", context))
+        assertEquals("session_lost", detail["reason"].asString)
+        assertEquals(90, detail["session_age_s"].asInt)
+        assertEquals("maintenance:Reinitializing", detail["app_phase"].asString)
+    }
+
+    @Test
     fun theSecondsSinceATimeAreUnknownWhenItNeverHappened() {
         assertNull(DiagnosticEvents.secondsSince(0L, nowMs = 5_000))
         assertEquals(4L, DiagnosticEvents.secondsSince(1_000L, nowMs = 5_000))
