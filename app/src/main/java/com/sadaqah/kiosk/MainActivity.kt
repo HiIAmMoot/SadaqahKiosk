@@ -95,6 +95,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
+private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 private const val SCREENSAVER_IDLE_MIGRATED_KEY = "screensaver_idle_migrated_2_0_4"
 
 /** How often a flush is retried while the screensaver stays up. The screensaver
@@ -221,8 +222,12 @@ class MainActivity : FragmentActivity() {
 
     private val bluetoothRecoveryManager = BluetoothRecoveryManager(BLUETOOTH_OFF_RECOVERY_MS)
 
-    /** Amount of the most recently initiated payment, stashed at makePayment() time. */
-    private var lastPaymentAmount: BigDecimal? = null
+    /** The checkout out with SumUp, on disk so a recreated activity can still record it. */
+    private val pendingCheckouts = PendingCheckoutStore(
+        read = { prefs.getString(PENDING_CHECKOUT_KEY, null) },
+        // commit: the record must be on disk before SumUp takes the screen.
+        write = { json -> prefs.edit(commit = true) { putString(PENDING_CHECKOUT_KEY, json) } }
+    )
     lateinit var donationHistory: DonationHistory
         private set
     private lateinit var restartManager: RestartManager
@@ -384,6 +389,9 @@ class MainActivity : FragmentActivity() {
 
         prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         ColorHistory.init(prefs)
+        // Recreated while SumUp is in front: its result is still coming.
+        checkoutOpen = pendingCheckouts.peek()
+            ?.stillOpen(recreated = savedInstanceState != null, nowMs = System.currentTimeMillis()) == true
 
         // Provision, then restart. Deliberately not applied into this onCreate:
         // SecretsCrypto runs 600_000 PBKDF2 iterations, which is seconds on kiosk
@@ -1217,20 +1225,24 @@ class MainActivity : FragmentActivity() {
                     restartManager.clearCounters()
                     scheduleRestartCounterReset()
                     sessionUnproven = false
-                    // Append to donation history if tracking is on.
-                    if (settings.donationTrackingEnabled) {
-                        lastPaymentAmount?.let { donationHistory.append(it) }
+                    pendingCheckouts.settle { checkout ->
+                        val amount = runCatching { BigDecimal(checkout.amountPlain) }.getOrNull()
+                            ?: return@settle
+                        // Append to donation history if tracking is on.
+                        if (settings.donationTrackingEnabled) {
+                            donationHistory.append(amount)
+                        }
+                        // A sibling of the line above, never nested inside it:
+                        // donationTrackingEnabled governs the on-panel history
+                        // screen and nothing else. Tying telemetry to it would mean
+                        // an operator who hides the local history for privacy at the
+                        // panel silently stops all remote reporting too. Telemetry
+                        // has its own master switch, checked inside eventFor.
+                        appendDonationTelemetry(amount, checkout.currency)
                     }
-                    // A sibling of the line above, never nested inside it:
-                    // donationTrackingEnabled governs the on-panel history
-                    // screen and nothing else. Tying telemetry to it would mean
-                    // an operator who hides the local history for privacy at the
-                    // panel silently stops all remote reporting too. Telemetry
-                    // has its own master switch, checked inside eventFor.
-                    lastPaymentAmount?.let { appendDonationTelemetry(it) }
-                    lastPaymentAmount = null
                     showThankYouScreen()
                 } else {
+                    pendingCheckouts.discard()
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpPayment", "Payment failed", errorCode, data)
@@ -2096,13 +2108,18 @@ class MainActivity : FragmentActivity() {
             else -> SumUpPayment.Currency.EUR
         }
 
-        // Stash so the success callback can append to the history log.
-        lastPaymentAmount = runCatching { BigDecimal(amount) }.getOrNull()
+        val record = PendingCheckout(
+            id = java.util.UUID.randomUUID().toString(),
+            amountPlain = amount,
+            currency = settings.currency,
+            startedAtMs = System.currentTimeMillis()
+        )
 
         val paymentBuilder = SumUpPayment.builder()
             .total(BigDecimal(amount))
             .currency(currency)
             .title(title)
+            .foreignTransactionId(record.id)
             .skipSuccessScreen()
             .skipFailedScreen()
 
@@ -2111,6 +2128,7 @@ class MainActivity : FragmentActivity() {
         }
 
         val payment = paymentBuilder.build()
+        pendingCheckouts.save(record)
         checkoutOpen = true
         SumUpAPI.checkout(this@MainActivity, payment, 3)
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
@@ -3488,8 +3506,9 @@ class MainActivity : FragmentActivity() {
      * appended between a flush's `peek` and `remove` is harmless — `remove`
      * deletes only the ids the uploader named.
      */
-    private fun appendDonationTelemetry(amount: BigDecimal) {
-        val settingsNow = settings
+    private fun appendDonationTelemetry(amount: BigDecimal, currency: String) {
+        // The currency the donation was taken in, which may no longer be the configured one.
+        val settingsNow = settings.copy(currency = currency)
         val occurredAtMs = System.currentTimeMillis()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
