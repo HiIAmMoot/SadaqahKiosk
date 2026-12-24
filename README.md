@@ -590,13 +590,14 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Fifteen kinds, with a fixed severity each. Reference for query authors, not a
+Sixteen kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
 |---|---|---|---|
 | `crash` | error | An uncaught exception reaches the handler | `thread`, `main` |
 | `restart_triggered` | error | Repeated failures crossed the auto-restart threshold | `reason`, `outcome` (`restarted` or `gave_up`) |
+| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in | `age_ms` since the last real login |
 | `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `message`, `closed_by` |
 | `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `message`, `closed_by` |
 | `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
@@ -790,7 +791,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of fifteen kinds, listed under [Analytics](#analytics) |
+| `kind` | One of sixteen kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |

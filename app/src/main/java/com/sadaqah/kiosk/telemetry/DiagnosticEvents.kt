@@ -370,6 +370,12 @@ object DiagnosticEvents {
             addProperty("threshold_ms", thresholdMs)
         }.toString()
 
+    /** How long the SumUp login lasted; left out when no login time is stored. */
+    fun sessionExpiredDetail(nowMs: Long, lastLoginAtMs: Long): String =
+        JsonObject().apply {
+            if (lastLoginAtMs > 0L) addProperty("age_ms", nowMs - lastLoginAtMs)
+        }.toString()
+
     fun bluetoothWatchdogDetail(offMs: Long): String =
         JsonObject().apply { addProperty("off_ms", offMs) }.toString()
 

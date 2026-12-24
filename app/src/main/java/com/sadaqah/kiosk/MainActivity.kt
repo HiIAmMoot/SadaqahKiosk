@@ -104,6 +104,8 @@ private const val LOGIN_RETRY_IDLE_MS = 60_000L
 private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
 /** Long enough for the donor to read that the payment failed. */
 private const val SESSION_RESTART_DELAY_MS = 5_000L
+/** When SumUp last logged in for real, to learn how long its token lives. */
+private const val SUMUP_LOGIN_AT_KEY = "sumup_login_at"
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 /** Hash of the destination the activation belongs to. */
 private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
@@ -909,7 +911,7 @@ class MainActivity : FragmentActivity() {
                             prepareCounter++
                             if (prepareCounter >= 30) { // 30 × 10s = 5 minutes
                                 prepareCounter = 0
-                                prepareCardReader()
+                                if (!renewExpiredSession()) prepareCardReader()
                             }
                         } else {
                             prepareCounter = 0
@@ -1186,6 +1188,7 @@ class MainActivity : FragmentActivity() {
                         scheduleRestartCounterReset()
                     }
                     sessionUnproven = SessionRecovery.staysUnproven(sessionUnproven, alreadyLoggedIn)
+                    if (!alreadyLoggedIn) prefs.edit { putLong(SUMUP_LOGIN_AT_KEY, System.currentTimeMillis()) }
                     if (firstLogIn) {
                         firstLogIn = false
                         if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
@@ -1397,6 +1400,31 @@ class MainActivity : FragmentActivity() {
             Log.w("SumUpLogin", "Restart refused ($restart) \u2014 logging in again instead")
             reloginSilently()
         }
+    }
+
+    /**
+     * Logs in again when SumUp says it is logged out. Checked from the idle loop and before a
+     * checkout.
+     * @return whether the session had expired
+     */
+    private fun renewExpiredSession(): Boolean {
+        val expired = SessionExpiry.hasExpired(
+            testMode = settings.testMode,
+            appLoggedIn = isLoggedIn,
+            online = isNetworkAvailable,
+            paymentOrMaintenance = paymentBusy() || maintenanceHold || maintenanceReason != null,
+            sdkLoggedIn = ::sdkReportsLoggedIn
+        )
+        if (!expired) return false
+        Log.w("SumUpLogin", "SumUp says it is logged out \u2014 logging in again")
+        val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
+        reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
+            DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt)
+        })
+        isLoggedIn = false
+        autoLoginPending = true
+        reloginSilently()
+        return true
     }
 
     /** A silent login behind the maintenance screen. */
@@ -2258,6 +2286,10 @@ class MainActivity : FragmentActivity() {
     private fun startCheckout(amount: String) {
         if (checkoutOpen) {
             Log.w("SumUpPayment", "Checkout already open \u2014 not starting another")
+            return
+        }
+        if (renewExpiredSession()) {
+            Toast.makeText(this, TranslationManager.currentStrings().reinitializing, Toast.LENGTH_SHORT).show()
             return
         }
 
