@@ -108,6 +108,20 @@ fun pinLiftsQuarantine(oldPin: String, newPin: String, failedTag: String?, faile
     return SemVer.parse(newPin) == failed
 }
 
+/** The release the grace period is counting for, and when it was first seen. */
+data class DetectedRelease(val tag: String?, val atMs: Long)
+
+/**
+ * What to remember after a check that succeeded with [target]. The time only
+ * carries over for the same release; null when there is nothing to install.
+ */
+fun detectedAfterCheck(stored: DetectedRelease, target: ReleaseInfo?, current: SemVer, nowMs: Long): DetectedRelease? =
+    when {
+        target == null || target.version == current -> null
+        stored.tag == target.tag && stored.atMs > 0 -> stored
+        else -> DetectedRelease(target.tag, nowMs)
+    }
+
 /** Runs [start] unless a payment is in progress. Returns whether it ran. */
 internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
     if (paymentBusy()) return false
@@ -303,6 +317,12 @@ class UpdateManager(
             try {
                 val client = GitHubReleasesClient(coords.owner, coords.name)
                 val all = client.listReleases()
+                if (all == null) {
+                    // What is already known and its grace time stay as they are.
+                    if (!silent) onNotification(UpdateNotification.CheckFailed)
+                    state = UpdateState.Idle
+                    return@launch
+                }
                 // Eligible = anything we could actually install on this device.
                 // Patch-level "downgrades" within the same major.minor track are
                 // fine because they share versionCode (Android sees them as
@@ -322,35 +342,31 @@ class UpdateManager(
                     }
                 }
                 val target = resolution.target
-                if (target == null) {
-                    Log.d("UpdateManager", "No eligible release found")
-                    latestKnown = null
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
-                    if (!silent) onNotification(UpdateNotification.AlreadyLatest)
-                    state = UpdateState.Idle
-                    return@launch
-                }
-
-                // Drop any stale download AND reset the grace timer if the
-                // resolved target version changed since we last looked.
-                val prev = latestKnown
-                if (prev != null && prev.version != target.version) {
-                    Log.d("UpdateManager", "Resolved target changed (${prev.version} → ${target.version}) — cleaning download + resetting grace timer")
+                val stored = DetectedRelease(prefs.getString(KEY_UPDATE_DETECTED_TAG, null), updateAvailableSince)
+                // Drop any stale download if the target changed since we last looked.
+                if (target != null && stored.tag != null && stored.tag != target.tag) {
+                    Log.d("UpdateManager", "Resolved target changed (${stored.tag} → ${target.tag}) — cleaning download")
                     downloader.cleanupExcept(target.version)
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
+                }
+                val detected = detectedAfterCheck(stored, target, currentVersion, System.currentTimeMillis())
+                prefs.edit {
+                    if (detected == null) {
+                        remove(KEY_UPDATE_DETECTED_AT)
+                        remove(KEY_UPDATE_DETECTED_TAG)
+                    } else {
+                        putLong(KEY_UPDATE_DETECTED_AT, detected.atMs)
+                        putString(KEY_UPDATE_DETECTED_TAG, detected.tag)
+                    }
                 }
                 latestKnown = target
 
-                val isActionable = target.version != currentVersion
-                if (isActionable) {
-                    if (updateAvailableSince == 0L) {
-                        prefs.edit { putLong(KEY_UPDATE_DETECTED_AT, System.currentTimeMillis()) }
-                    }
-                    if (!silent) onNotification(UpdateNotification.UpdateAvailable(target))
-                } else {
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
-                    if (!silent) onNotification(UpdateNotification.AlreadyLatest)
+                if (!silent) {
+                    onNotification(
+                        if (target != null && detected != null) UpdateNotification.UpdateAvailable(target)
+                        else UpdateNotification.AlreadyLatest
+                    )
                 }
+                if (target == null) Log.d("UpdateManager", "No eligible release found")
                 state = UpdateState.Idle
             } catch (e: Exception) {
                 Log.e("UpdateManager", "checkForUpdate failed: ${e.message}")
@@ -626,5 +642,6 @@ class UpdateManager(
 
     companion object {
         const val KEY_UPDATE_DETECTED_AT = "update_detected_at_ms"
+        const val KEY_UPDATE_DETECTED_TAG = "update_detected_tag"
     }
 }
