@@ -644,7 +644,7 @@ object DutchStrings : Strings {
     override val disclosureSendsHeading = "Wat wordt verstuurd"
     override val disclosureSendsAmount = "Het bedrag, de valuta en het tijdstip van elke donatie."
     override val disclosureSendsIdentity = "De installatie-ID van deze kiosk, de kioskcode indien ingesteld, en de kiosknaam uit de instellingen."
-    override val disclosureSendsHealth = "De app-versie, en gebeurtenissen over de gezondheid van deze kiosk zelf — herstarts, kaartlezerproblemen, crashes, inclusief de technische details van de crash. Ook de foutmeldingen van SumUp, waarin een betalingsreferentie kan staan."
+    override val disclosureSendsHealth = "De app-versie, en gebeurtenissen over de gezondheid van deze kiosk zelf — herstarts, kaartlezerproblemen, crashes, inclusief de technische details van de crash. Ook de foutmeldingen van SumUp, waarin een betalingsreferentie kan staan. Bij een betaling zonder duidelijke uitkomst ook onze betalingsreferentie, het bedrag en de valuta."
     override val disclosureIdentified =
         "Deze rapporten identificeren deze kiosk. Ze zijn niet anoniem."
     override val disclosureNeverHeading = "Wat nooit wordt verstuurd"
@@ -850,7 +850,7 @@ object EnglishStrings : Strings {
     override val disclosureSendsHeading = "What is sent"
     override val disclosureSendsAmount = "The amount, currency and time of each donation."
     override val disclosureSendsIdentity = "This kiosk's install id, its kiosk code if one is set, and the kiosk name set in Settings."
-    override val disclosureSendsHealth = "The app version, and events about this kiosk's own health — restarts, card reader problems, and crashes, including the technical detail of each crash. Also SumUp's own error messages, which can contain a payment reference."
+    override val disclosureSendsHealth = "The app version, and events about this kiosk's own health — restarts, card reader problems, and crashes, including the technical detail of each crash. Also SumUp's own error messages, which can contain a payment reference. For a payment without a clear result, also our payment reference, the amount and the currency."
     override val disclosureIdentified =
         "These reports identify this kiosk. They are not anonymous."
     override val disclosureNeverHeading = "What is never sent"
@@ -1142,7 +1142,7 @@ object GermanStrings : Strings {
     override val disclosureSendsHeading = "Was gesendet wird"
     override val disclosureSendsAmount = "Betrag, Währung und Uhrzeit jeder Spende."
     override val disclosureSendsIdentity = "Die Installations-ID dieses Kiosks, falls festgelegt der Kiosk-Code, und der in den Einstellungen festgelegte Kiosk-Name."
-    override val disclosureSendsHealth = "Die App-Version sowie Ereignisse zum eigenen Zustand dieses Kiosks — Neustarts, Kartenleser-Probleme, Abstürze, einschließlich der technischen Details des Absturzes. Außerdem die Fehlermeldungen von SumUp, die eine Zahlungsreferenz enthalten können."
+    override val disclosureSendsHealth = "Die App-Version sowie Ereignisse zum eigenen Zustand dieses Kiosks — Neustarts, Kartenleser-Probleme, Abstürze, einschließlich der technischen Details des Absturzes. Außerdem die Fehlermeldungen von SumUp, die eine Zahlungsreferenz enthalten können. Bei einer Zahlung ohne klares Ergebnis auch unsere Zahlungsreferenz, Betrag und Währung."
     override val disclosureIdentified =
         "Diese Meldungen identifizieren diesen Kiosk. Sie sind nicht anonym."
     override val disclosureNeverHeading = "Was niemals gesendet wird"
@@ -1434,7 +1434,7 @@ object FrenchStrings : Strings {
     override val disclosureSendsHeading = "Ce qui est envoyé"
     override val disclosureSendsAmount = "Le montant, la devise et l'heure de chaque don."
     override val disclosureSendsIdentity = "L'ID d'installation de ce kiosque, son code de kiosque s'il en a un, et le nom du kiosque défini dans les paramètres."
-    override val disclosureSendsHealth = "La version de l'application, et des événements sur l'état de ce kiosque lui-même — redémarrages, problèmes de lecteur de carte, plantages, y compris le détail technique du plantage. Ainsi que les messages d'erreur de SumUp, qui peuvent contenir une référence de paiement."
+    override val disclosureSendsHealth = "La version de l'application, et des événements sur l'état de ce kiosque lui-même — redémarrages, problèmes de lecteur de carte, plantages, y compris le détail technique du plantage. Ainsi que les messages d'erreur de SumUp, qui peuvent contenir une référence de paiement. Pour un paiement sans résultat clair, aussi notre référence de paiement, le montant et la devise."
     override val disclosureIdentified =
         "Ces rapports identifient ce kiosque. Ils ne sont pas anonymes."
     override val disclosureNeverHeading = "Ce qui n'est jamais envoyé"
@@ -1726,7 +1726,7 @@ object SpanishStrings : Strings {
     override val disclosureSendsHeading = "Qué se envía"
     override val disclosureSendsAmount = "El importe, la moneda y la hora de cada donación."
     override val disclosureSendsIdentity = "El ID de instalación de este kiosco, su código de kiosco si tiene uno configurado, y el nombre del kiosco definido en los ajustes."
-    override val disclosureSendsHealth = "La versión de la app, y eventos sobre el propio estado de este kiosco — reinicios, problemas del lector de tarjetas, fallos, incluido el detalle técnico del fallo. También los mensajes de error de SumUp, que pueden incluir una referencia de pago."
+    override val disclosureSendsHealth = "La versión de la app, y eventos sobre el propio estado de este kiosco — reinicios, problemas del lector de tarjetas, fallos, incluido el detalle técnico del fallo. También los mensajes de error de SumUp, que pueden incluir una referencia de pago. Si un pago queda sin resultado claro, también nuestra referencia de pago, el importe y la moneda."
     override val disclosureIdentified =
         "Estos informes identifican a este kiosco. No son anónimos."
     override val disclosureNeverHeading = "Qué nunca se envía"
@@ -2018,7 +2018,7 @@ object ItalianStrings : Strings {
     override val disclosureSendsHeading = "Cosa viene inviato"
     override val disclosureSendsAmount = "L'importo, la valuta e l'orario di ogni donazione."
     override val disclosureSendsIdentity = "L'ID di installazione di questo chiosco, il suo codice se impostato, e il nome del chiosco scelto nelle impostazioni."
-    override val disclosureSendsHealth = "La versione dell'app ed eventi sullo stato del chiosco: riavvii, problemi al lettore di carte e arresti anomali, con i dettagli tecnici. Anche i messaggi di errore di SumUp, che possono contenere un riferimento di pagamento."
+    override val disclosureSendsHealth = "La versione dell'app ed eventi sullo stato del chiosco: riavvii, problemi al lettore di carte e arresti anomali, con i dettagli tecnici. Anche i messaggi di errore di SumUp, che possono contenere un riferimento di pagamento. Per un pagamento senza esito chiaro, anche il nostro riferimento di pagamento, l'importo e la valuta."
     override val disclosureIdentified =
         "Questi dati identificano il chiosco: non sono anonimi."
     override val disclosureNeverHeading = "Cosa non viene mai inviato"
@@ -2310,7 +2310,7 @@ object TurkishStrings : Strings {
     override val disclosureSendsHeading = "Neler gönderiliyor"
     override val disclosureSendsAmount = "Her bağışın tutarı, para birimi ve zamanı."
     override val disclosureSendsIdentity = "Bu kioskun kurulum kimliği, varsa kiosk kodu ve ayarlarda belirlenen kiosk adı."
-    override val disclosureSendsHealth = "Uygulama sürümü ve bu kioskun çalışma durumuyla ilgili olaylar — yeniden başlatmalar, kart okuyucu sorunları, çökmeler ve çökmenin teknik ayrıntıları. Ayrıca SumUp'ın hata mesajları; bunlar bir ödeme referansı içerebilir."
+    override val disclosureSendsHealth = "Uygulama sürümü ve bu kioskun çalışma durumuyla ilgili olaylar — yeniden başlatmalar, kart okuyucu sorunları, çökmeler ve çökmenin teknik ayrıntıları. Ayrıca SumUp'ın hata mesajları; bunlar bir ödeme referansı içerebilir. Sonucu belli olmayan bir ödemede ayrıca bizim ödeme referansımız, tutar ve para birimi."
     override val disclosureIdentified =
         "Bu raporlar bu kioskun kimliğini belirtir. Anonim değildirler."
     override val disclosureNeverHeading = "Neler asla gönderilmez"
@@ -2602,7 +2602,7 @@ object ArabicStrings : Strings {
     override val disclosureSendsHeading = "ما الذي يُرسَل"
     override val disclosureSendsAmount = "المبلغ والعملة ووقت كل تبرع."
     override val disclosureSendsIdentity = "معرّف التثبيت لهذا الكشك، ورمز الكشك إن وُجد، واسم الكشك المحدد في الإعدادات."
-    override val disclosureSendsHealth = "إصدار التطبيق، وأحداث عن حالة هذا الكشك نفسه — إعادة التشغيل، مشاكل قارئ البطاقات، الأعطال، بما في ذلك التفاصيل التقنية للعطل. وكذلك رسائل الخطأ من SumUp، وقد تتضمن مرجع دفعة."
+    override val disclosureSendsHealth = "إصدار التطبيق، وأحداث عن حالة هذا الكشك نفسه — إعادة التشغيل، مشاكل قارئ البطاقات، الأعطال، بما في ذلك التفاصيل التقنية للعطل. وكذلك رسائل الخطأ من SumUp، وقد تتضمن مرجع دفعة. وعند دفعة بلا نتيجة واضحة، يُرسل أيضًا مرجع الدفع الخاص بنا والمبلغ والعملة."
     override val disclosureIdentified =
         "تُعرّف هذه التقارير هذا الكشك. إنها ليست مجهولة الهوية."
     override val disclosureNeverHeading = "ما لا يُرسَل أبداً"

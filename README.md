@@ -873,8 +873,8 @@ The trace is then truncated to 8 KB.
 The app never reads a SumUp transaction code. No field carries one and nothing in
 this repository constructs an event containing one. `checkout_id` in the checkout
 diagnostics is the kiosk's own random id, which it hands to SumUp as the foreign
-transaction id so a payment can be looked up in SumUp's dashboard. It is sent when
-a checkout ends without a clear answer: no result within 10 minutes, an app
+transaction id so a payment can be looked up in SumUp's dashboard. It is sent, with the
+amount and currency, when a checkout ends without a clear answer: no result within 10 minutes, an app
 restart while it was open, or SumUp not knowing whether the money moved.
 
 SumUp's own error text is another matter. Since 2.1.0 diagnostics carry it, as

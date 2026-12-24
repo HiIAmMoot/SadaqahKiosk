@@ -204,6 +204,28 @@ class TranslationsTest {
         }
     }
 
+    /** A checkout without a clear result goes out with our reference, amount and currency. */
+    @Test
+    fun `the disclosure says what an unclear payment sends`() {
+        val expected = mapOf(
+            Language.DUTCH   to "Bij een betaling zonder duidelijke uitkomst ook onze betalingsreferentie, het bedrag en de valuta.",
+            Language.ENGLISH to "For a payment without a clear result, also our payment reference, the amount and the currency.",
+            Language.GERMAN  to "Bei einer Zahlung ohne klares Ergebnis auch unsere Zahlungsreferenz, Betrag und Währung.",
+            Language.FRENCH  to "Pour un paiement sans résultat clair, aussi notre référence de paiement, le montant et la devise.",
+            Language.SPANISH to "Si un pago queda sin resultado claro, también nuestra referencia de pago, el importe y la moneda.",
+            Language.ITALIAN to "Per un pagamento senza esito chiaro, anche il nostro riferimento di pagamento, l'importo e la valuta.",
+            Language.TURKISH to "Sonucu belli olmayan bir ödemede ayrıca bizim ödeme referansımız, tutar ve para birimi.",
+            Language.ARABIC  to "وعند دفعة بلا نتيجة واضحة، يُرسل أيضًا مرجع الدفع الخاص بنا والمبلغ والعملة.",
+        )
+        assertEquals("every language is covered", Language.entries.toSet(), expected.keys)
+        expected.forEach { (lang, sentence) ->
+            assertTrue(
+                "${lang.code} disclosureSendsHealth does not say it",
+                TranslationManager.stringsFor(lang).disclosureSendsHealth.endsWith(" $sentence")
+            )
+        }
+    }
+
     /** The affiliate key settings screen ships in every language, with the approved nl/en wording. */
     @Test
     fun `every language defines the affiliate key texts`() {
