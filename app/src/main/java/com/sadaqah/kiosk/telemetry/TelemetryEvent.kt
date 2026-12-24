@@ -64,7 +64,8 @@ enum class DiagnosticKind(val wire: String, val severity: DiagnosticSeverity) {
     UPDATE_ROLLBACK("update_rollback", DiagnosticSeverity.ERROR),
     KIOSK_NAME("kiosk_name", DiagnosticSeverity.INFO),
     CHECKOUT_RESULT_LOST("checkout_result_lost", DiagnosticSeverity.WARN),
-    CHECKOUT_STATUS_UNKNOWN("checkout_status_unknown", DiagnosticSeverity.WARN)
+    CHECKOUT_STATUS_UNKNOWN("checkout_status_unknown", DiagnosticSeverity.WARN),
+    CHECKOUT_INTERRUPTED("checkout_interrupted", DiagnosticSeverity.WARN)
 }
 
 /**

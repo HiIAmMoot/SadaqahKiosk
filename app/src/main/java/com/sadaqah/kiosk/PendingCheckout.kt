@@ -74,5 +74,12 @@ class PendingCheckoutStore(
         discard()
     }
 
+    /**
+     * The record no result is coming for, removed: an earlier process left it, or it is stale.
+     * Null when there is none or its result can still arrive.
+     */
+    fun takeLeftover(recreated: Boolean, nowMs: Long): PendingCheckout? =
+        peek()?.takeUnless { it.stillOpen(recreated, nowMs) }?.also { discard() }
+
     fun discard() = write(null)
 }

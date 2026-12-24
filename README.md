@@ -590,7 +590,7 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Fourteen kinds, with a fixed severity each. Reference for query authors, not a
+Fifteen kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
@@ -601,7 +601,8 @@ constraint.
 | `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `message`, `closed_by` |
 | `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
 | `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `message` |
-| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | none |
+| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | `checkout_id`, `amount`, `currency` |
+| `checkout_interrupted` | warn | The app started again while a checkout was still open; the donor may have been charged | `checkout_id`, `amount`, `currency` |
 | `checkout_status_unknown` | warn | SumUp could not say whether the payment went through (code 15) | `checkout_id`, `amount`, `currency` |
 | `bluetooth_watchdog_fired` | warn | The watchdog switched Bluetooth back on | `off_ms` |
 | `network_outage` | warn | An outage exceeded the configured threshold | `downtime_ms`, `threshold_ms` |
@@ -789,7 +790,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of fourteen kinds, listed under [Analytics](#analytics) |
+| `kind` | One of fifteen kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |

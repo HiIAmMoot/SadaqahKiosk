@@ -49,6 +49,22 @@ class PendingCheckoutTest {
     }
 
     @Test
+    fun aRecordLeftByAnEarlierProcessIsHandedOutOnceAndRemoved() {
+        store().save(checkout)
+        assertEquals(checkout, store().takeLeftover(recreated = false, nowMs = 2_000))
+        assertNull(store().takeLeftover(recreated = false, nowMs = 2_000))
+    }
+
+    @Test
+    fun aRecreatedScreenKeepsTheRecordUntilItIsStale() {
+        store().save(checkout)
+        assertNull(store().takeLeftover(recreated = true, nowMs = 2_000))
+        assertEquals(checkout, store().peek())
+        assertEquals(checkout, store().takeLeftover(recreated = true, nowMs = 1_000 + PendingCheckout.STALE_AFTER_MS))
+        assertNull(store().peek())
+    }
+
+    @Test
     fun aFailedCheckoutLeavesNothingToRecord() {
         store().save(checkout)
         store().discard()
