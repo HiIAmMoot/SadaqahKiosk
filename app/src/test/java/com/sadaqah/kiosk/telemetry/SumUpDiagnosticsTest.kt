@@ -181,4 +181,13 @@ class SumUpDiagnosticsTest {
         assertTrue(limiter.allow(60 * 60_000L))
         assertFalse(limiter.allow(60 * 60_000L + 1))
     }
+
+    @Test
+    fun anExpiredSessionIsReportedOncePerThirtyMinutes() {
+        val limiter = SessionExpiredReportLimiter()
+        assertTrue(limiter.allow(nowMs = 0))
+        assertFalse(limiter.allow(nowMs = 30 * 60_000L - 1))
+        assertTrue(limiter.allow(nowMs = 30 * 60_000L))
+        assertFalse(limiter.allow(nowMs = 30 * 60_000L + 1))
+    }
 }

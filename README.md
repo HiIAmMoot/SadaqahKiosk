@@ -601,7 +601,7 @@ constraint.
 |---|---|---|---|
 | `crash` | error | An uncaught exception reaches the handler | `thread`, `main`, `exception_message` |
 | `restart_triggered` | error | Repeated failures crossed the auto-restart threshold | `reason`, `outcome` (`restarted` or `gave_up`) |
-| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in | `age_ms` since the last real login, context |
+| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in; at most one per 30 minutes | `age_ms` since the last real login, context |
 | `sumup_login` | info | SumUp answered a login; at most one per `trigger` every 10 minutes | `sdk_code`, `silent`, `trigger` (`startup`, `nightly_restart`, `reinit`, `recovery`, `backoff`, `manual`), `since_last_fresh_login_s`, `duration_ms`, `closed_by` |
 | `sumup_login_needed` | error | The kiosk can't log in to SumUp by itself and needs staff; at most once a day | `reason` (`gave_up`: the restart limit is used up, the silent login is still retried every hour; `login_form`: three silent logins in a row were still on screen after 20 seconds with the network up, retrying has stopped), context |
 | `sumup_session_restart` | warn | The app restarted itself for a fresh SumUp session | `reason` (`nightly`, `owed`, `session_lost`), `session_age_s`, context |

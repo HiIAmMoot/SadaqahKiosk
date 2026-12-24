@@ -46,6 +46,23 @@ class CheckoutReportLimiter {
     }
 }
 
+/** At most one `sumup_session_expired` row per half hour. */
+class SessionExpiredReportLimiter {
+    private var lastAt: Long? = null
+
+    /** @param nowMs a monotonic clock. */
+    fun allow(nowMs: Long): Boolean {
+        val last = lastAt
+        if (last != null && nowMs - last < WINDOW_MS) return false
+        lastAt = nowMs
+        return true
+    }
+
+    private companion object {
+        const val WINDOW_MS = 30 * 60_000L
+    }
+}
+
 /** At most one `sumup_login` row per trigger per ten minutes, so a failing kiosk stays quiet. */
 class LoginReportLimiter {
     private val reportedAt = mutableMapOf<LoginTrigger, Long>()

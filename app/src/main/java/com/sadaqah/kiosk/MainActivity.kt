@@ -420,6 +420,7 @@ class MainActivity : FragmentActivity() {
     private var loginNetworkHeld = true
     private val loginReportLimiter = LoginReportLimiter()
     private val checkoutReportLimiter = CheckoutReportLimiter()
+    private val sessionExpiredReportLimiter = SessionExpiredReportLimiter()
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
@@ -1532,15 +1533,17 @@ class MainActivity : FragmentActivity() {
         if (!expired) return false
         Log.w("SumUpLogin", "SumUp says it is logged out \u2014 logging in again")
         expiryBreaker.expired(SystemClock.elapsedRealtime())
-        val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
-        val snapshot = sumUpSnapshot()
-        reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
-            withSumUp(
-                DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt),
-                snapshot,
-                message = null
-            )
-        })
+        if (sessionExpiredReportLimiter.allow(SystemClock.elapsedRealtime())) {
+            val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
+            val snapshot = sumUpSnapshot()
+            reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
+                withSumUp(
+                    DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt),
+                    snapshot,
+                    message = null
+                )
+            })
+        }
         isLoggedIn = false
         autoLoginPending = true
         reloginSilently()
