@@ -295,4 +295,28 @@ class UpdateWatchdogDecisionTest {
     fun aNonEmptyBackupWithNoRecordedSizeIsUsable() {
         assertTrue(UpdateWatchdogDecision.isBackupUsable(lengthBytes = 8_192L, recordedSizeBytes = null))
     }
+
+    /** Nothing was replaced yet, so there is nothing to judge or to roll back. */
+    @Test
+    fun anInstallThatHasNotLandedYetIsStillPending() {
+        assertEquals(
+            UpdateWatchdogDecision.Decision.InstallPending,
+            UpdateWatchdogDecision.decide(
+                installAttemptedAt = 1_000L, lastStartupMs = 999L,
+                installStillPending = true, backupApkUsable = { true }
+            )
+        )
+    }
+
+    /** The old build restarting in the meantime proves nothing about the new one. */
+    @Test
+    fun aHeartbeatOfTheOldBuildDoesNotCloseAPendingInstall() {
+        assertEquals(
+            UpdateWatchdogDecision.Decision.InstallPending,
+            UpdateWatchdogDecision.decide(
+                installAttemptedAt = 1_000L, lastStartupMs = 2_000L,
+                installStillPending = true, backupApkUsable = { true }
+            )
+        )
+    }
 }

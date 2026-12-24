@@ -15,6 +15,8 @@ object UpdateWatchdogDecision {
     sealed class Decision {
         /** No install was pending; the alarm has nothing to check. */
         object NoPendingInstall : Decision()
+        /** The package has not been replaced yet; check again later. */
+        object InstallPending : Decision()
         /** The running build wrote a heartbeat after the install attempt. */
         object HealthyStart : Decision()
         /** The build never proved healthy, and there is nothing to roll back to. */
@@ -49,9 +51,12 @@ object UpdateWatchdogDecision {
         lastStartupMs: Long,
         installSeq: Long? = null,
         heartbeatSeq: Long? = null,
+        installStillPending: Boolean = false,
         backupApkUsable: () -> Boolean
     ): Decision {
         if (installAttemptedAt == 0L) return Decision.NoPendingInstall
+        // Before the heartbeat: until the package is replaced, any heartbeat is the old build's.
+        if (installStillPending) return Decision.InstallPending
         val healthyStart = if (installSeq != null && heartbeatSeq != null) {
             heartbeatSeq > installSeq
         } else {

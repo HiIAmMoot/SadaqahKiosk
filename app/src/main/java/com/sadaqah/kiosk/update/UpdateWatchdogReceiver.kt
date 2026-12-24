@@ -46,6 +46,8 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
             lastStartupMs = lastStart,
             installSeq = installSeq,
             heartbeatSeq = heartbeatSeq,
+            installStillPending = prefs(context).getLong(KEY_PACKAGE_TIME_AT_ARM, 0L)
+                .let { it != 0L && it == packageUpdatedAt(context) },
             backupApkUsable = { BackupStore(context).isBackupUsable() }
         )
         Log.d(
@@ -57,9 +59,17 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
         // Clear marker so we don't loop on the next boot. commit(): a rollback
         // replaces this process next, and a marker that survives it would be
         // re-armed by BootReceiver on some later, unrelated boot.
+        val pendingChecks = prefs(context).getInt(KEY_PENDING_CHECKS, 0)
         prefs(context).edit().remove(KEY_INSTALL_ATTEMPTED_AT).remove(KEY_INSTALL_SEQ).commit()
 
         when (decision) {
+            is UpdateWatchdogDecision.Decision.InstallPending -> {
+                if (pendingChecks < MAX_PENDING_CHECKS) {
+                    arm(context, pendingChecks = pendingChecks + 1)
+                } else {
+                    Log.w("UpdateWatchdog", "Package never replaced — giving up")
+                }
+            }
             is UpdateWatchdogDecision.Decision.NoPendingInstall -> {
                 // Unreachable: installAttemptedAt == 0L already returned above.
             }
@@ -124,6 +134,12 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
         const val KEY_ROLLBACK_AT = "update_rollback_at_ms"
         const val KEY_ROLLBACK_FROM_VERSION = "update_rollback_from_version"
 
+        private const val KEY_PACKAGE_TIME_AT_ARM = "update_package_time_at_arm"
+        private const val KEY_PENDING_CHECKS = "update_pending_checks"
+
+        /** A minute apart: how long a commit without a status is waited for. */
+        private const val MAX_PENDING_CHECKS = 10
+
         /** Tag of the release being installed. */
         const val KEY_INSTALL_TAG = "update_install_tag"
 
@@ -164,7 +180,7 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
         }
 
         /** Schedules the watchdog to fire [delayMs] from now. */
-        fun arm(ctx: Context, delayMs: Long = 60_000L) {
+        fun arm(ctx: Context, delayMs: Long = 60_000L, pendingChecks: Int = 0) {
             // commit() rather than apply(), same reason as the rollback marker
             // below: the very next thing that happens after this call is
             // UpdateManager handing the APK to an installer that replaces this
@@ -179,6 +195,8 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                     .putLong(KEY_SEQ, seq)
                     .putLong(KEY_INSTALL_ATTEMPTED_AT, now)
                     .putString(KEY_INSTALL_SEQ, UpdateWatchdogDecision.seqTag(now, seq))
+                    .putLong(KEY_PACKAGE_TIME_AT_ARM, packageUpdatedAt(ctx))
+                    .putInt(KEY_PENDING_CHECKS, pendingChecks)
                     .commit()
             }
             schedule(ctx, delayMs)
@@ -236,6 +254,13 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                 am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi)
             }
             Log.d("UpdateWatchdog", "Armed for +${delayMs}ms")
+        }
+
+        /** When this package was last installed or replaced; 0 if unknown. */
+        private fun packageUpdatedAt(ctx: Context): Long = try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        } catch (e: Exception) {
+            0L
         }
 
         fun disarm(ctx: Context) {

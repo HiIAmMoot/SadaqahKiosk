@@ -476,7 +476,8 @@ class UpdateManager(
         // other exit — including a cancelled scope — must disarm it, or a
         // torn-down attempt leaves the marker armed and the watchdog "rolls
         // back" the version that is still running 60s later.
-        var installSucceeded = false
+        // True from the commit until the installer reports a failure.
+        var installMayHappen = false
         try {
             // Safety net for stale pins to a different major.minor track that
             // would slip past the dropdown filter.
@@ -522,7 +523,6 @@ class UpdateManager(
             backup.saveCurrentApk()
             // Read by the new build if the watchdog has to roll it back.
             prefs.edit().putString(UpdateWatchdogReceiver.KEY_INSTALL_TAG, target.tag).commit()
-            UpdateWatchdogReceiver.arm(context, delayMs = 60_000L)
 
             // UI callback — switch to main thread because the body touches the
             // Window/Activity (system bars, lock task). Synchronous so the install
@@ -547,15 +547,28 @@ class UpdateManager(
             // no-op once this has run.
             consumeSkipSignatureCheckOnce()
 
-            val result = withContext(Dispatchers.IO) { installer.install(apkFile) }
+            val result = withContext(Dispatchers.IO) {
+                // Armed once the APK is staged, so its 60 s start at the commit.
+                installer.install(apkFile) {
+                    UpdateWatchdogReceiver.arm(context, delayMs = 60_000L)
+                    installMayHappen = true
+                }
+            }
             when (result) {
                 is ApkInstaller.Result.Success -> {
-                    installSucceeded = true
                     Log.d("UpdateManager", "Install commit returned SUCCESS")
                     downloader.cleanupAll()
                     // Process dies here; PackageReplacedReceiver relaunches us.
                 }
+                ApkInstaller.Result.Unknown -> {
+                    // Left armed: if this still installs and does not start, it is rolled back.
+                    Log.w("UpdateManager", "No install status for v${target.version} — watchdog stays armed")
+                    onNotification(UpdateNotification.InstallFailed("status_unknown"))
+                    state = UpdateState.Idle
+                    withContext(Dispatchers.Main) { onFinishInstall() }
+                }
                 is ApkInstaller.Result.Failed -> {
+                    installMayHappen = false
                     Log.e("UpdateManager", "Install failed status=${result.status} msg=${result.message}")
                     onNotification(UpdateNotification.InstallFailed("commit_failed"))
                     state = UpdateState.Idle
@@ -563,7 +576,7 @@ class UpdateManager(
                 }
             }
         } finally {
-            if (!installSucceeded) {
+            if (!installMayHappen) {
                 UpdateWatchdogReceiver.disarm(context)
             }
             // Unconditional. Guarding this on `hadSkipSignatureCheck` reinstates,
