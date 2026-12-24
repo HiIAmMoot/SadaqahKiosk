@@ -3477,6 +3477,8 @@ class MainActivity : FragmentActivity() {
 
         val executor = ContextCompat.getMainExecutor(context)
 
+        // A timeout left over from the last prompt would close this one early.
+        cancelAuthTimeout()
         biometricPrompt = BiometricPrompt(
             activity,
             executor,
@@ -3489,14 +3491,9 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
+                    cancelAuthTimeout()
                     biometricPrompt?.cancelAuthentication()
                     onError(errString.toString())
-                }
-
-                override fun onAuthenticationFailed() {
-                    super.onAuthenticationFailed()
-                    biometricPrompt?.cancelAuthentication()
-                    onError("Authentication failed")
                 }
             }
         )
