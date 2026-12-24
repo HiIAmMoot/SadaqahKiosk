@@ -2573,7 +2573,7 @@ class MainActivity : FragmentActivity() {
             while (!isNetworkAvailable) {
                 delay(30_000L)
                 if (isNetworkAvailable) break
-                cycleWifi()
+                if (WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) cycleWifi()
             }
             Log.d("WifiCycle", "Stopped — network restored")
         }
@@ -2610,7 +2610,9 @@ class MainActivity : FragmentActivity() {
         savedNetworkFallbackJob = lifecycleScope.launch {
             delay(5 * 60 * 1000L)
             while (!isNetworkAvailable) {
-                tryConnectToSavedInRangeNetworks()
+                if (WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) {
+                    tryConnectToSavedInRangeNetworks()
+                }
                 if (isNetworkAvailable) break
                 delay(5 * 60 * 1000L)
             }
@@ -2682,6 +2684,8 @@ class MainActivity : FragmentActivity() {
                 Log.d("WifiFallback", "Network restored during attempts — stopping")
                 return
             }
+            // The panel may have been opened while this round was scanning or waiting.
+            if (!WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) break
             Log.d("WifiFallback", "Attempting $ssid (netId=${config.networkId})")
             val enableOk = try {
                 @Suppress("DEPRECATION")
