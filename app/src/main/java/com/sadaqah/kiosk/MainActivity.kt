@@ -416,6 +416,8 @@ class MainActivity : FragmentActivity() {
     private var loginTrigger = LoginTrigger.MANUAL
     private var loginSilent = false
     private var loginStartedAt = 0L
+    /** False once the network drops while that login is out. */
+    private var loginNetworkHeld = true
     private val loginReportLimiter = LoginReportLimiter()
     private val checkoutReportLimiter = CheckoutReportLimiter()
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
@@ -1588,7 +1590,9 @@ class MainActivity : FragmentActivity() {
 
     private fun countLoginForm(closedBy: String?, succeeded: Boolean) {
         val previous = prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0)
-        val count = LoginGiveUp.formFailures(previous, loginSilent, closedBy, succeeded)
+        val count = LoginGiveUp.formFailures(
+            previous, loginSilent, closedBy, succeeded, loginNetworkHeld
+        )
         // On disk: restarts don't bring stored credentials back.
         if (count != previous) prefs.edit { putInt(LOGIN_FORM_FAILURES_KEY, count) }
     }
@@ -1597,7 +1601,7 @@ class MainActivity : FragmentActivity() {
         val now = System.currentTimeMillis()
         if (!LoginGiveUp.reportDue(now, prefs.getLong(LOGIN_NEEDED_AT_KEY, 0L))) return
         prefs.edit { putLong(LOGIN_NEEDED_AT_KEY, now) }
-        Log.w("SumUpLogin", "No more silent logins ($reason) \u2014 staff have to log in")
+        Log.w("SumUpLogin", "Staff have to log in ($reason)")
         val snapshot = sumUpSnapshot()
         reportDiagnostic(DiagnosticKind.SUMUP_LOGIN_NEEDED, detail = {
             withSumUp(DiagnosticEvents.loginNeededDetail(reason), snapshot, message = null)
@@ -1607,14 +1611,11 @@ class MainActivity : FragmentActivity() {
     /** Called from the idle loop: a logged-out kiosk keeps trying on a [LoginBackoff]. */
     private fun retryLoginWhenDue() {
         val waiting = !settings.testMode && !isLoggedIn && autoLoginPending
-        val stopReason = if (waiting && !loginInFlight) {
-            LoginGiveUp.stopReason(restartManager.gaveUpReported, prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0))
-        } else {
-            null
-        }
-        if (stopReason != null) {
-            reportLoginNeeded(stopReason)
-            return
+        val gaveUp = restartManager.gaveUpReported
+        if (waiting && !loginInFlight) {
+            val formFailures = prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0)
+            LoginGiveUp.staffReason(gaveUp, formFailures)?.let(::reportLoginNeeded)
+            if (LoginGiveUp.stopsRetrying(formFailures)) return
         }
         val due = loginBackoff.due(
             nowMs = SystemClock.elapsedRealtime(),
@@ -1622,7 +1623,8 @@ class MainActivity : FragmentActivity() {
             // Not while someone may be working the screen, or another login is under way.
             mayRun = isNetworkAvailable && !loginInFlight && firstFrameDone && !isEditingSettings &&
                 maintenanceReason == null && !reinitMutex.isLocked &&
-                System.currentTimeMillis() - lastInteractionTime >= LOGIN_RETRY_IDLE_MS
+                System.currentTimeMillis() - lastInteractionTime >= LOGIN_RETRY_IDLE_MS,
+            hourly = gaveUp
         )
         if (!due) return
         Log.i("SumUpLogin", "Still logged out \u2014 trying the silent login again")
@@ -2196,6 +2198,7 @@ class MainActivity : FragmentActivity() {
         loginTrigger = trigger
         loginSilent = silent
         loginStartedAt = SystemClock.elapsedRealtime()
+        loginNetworkHeld = true
         if (startup) startupLoginWaiting = true
         interactiveLoginTimeoutJob?.cancel()
         if (!silent) {
@@ -2220,7 +2223,7 @@ class MainActivity : FragmentActivity() {
             // package can launch under lock task. Watchdog dismisses the activity if it
             // stalls (e.g. cached creds expired and SumUp shows the real login form).
             silentLoginWatchdogJob = lifecycleScope.launch {
-                delay(10_000L)
+                delay(LoginGiveUp.WATCHDOG_MS)
                 Log.w("SumUpLogin", "Silent login watchdog — forcing finish on stuck login")
                 // No isOutstanding check needed: none of this job's three cancel
                 // sites can leave this line reachable with no login outstanding.
@@ -2783,6 +2786,7 @@ class MainActivity : FragmentActivity() {
                         }
                         handleNetworkRestored()
                     } else {
+                        loginNetworkHeld = false
                         // No autoPinJob cancel: an offline kiosk stays pinned too.
                         handleNetworkLost()
                         startWifiCyclingWhileOffline()

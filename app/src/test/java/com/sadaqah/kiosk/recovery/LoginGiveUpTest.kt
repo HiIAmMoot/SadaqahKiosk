@@ -12,8 +12,9 @@ class LoginGiveUpTest {
         previous: Int,
         silent: Boolean = true,
         closedBy: String? = LoginGiveUp.FORM_CLOSE_LABEL,
-        succeeded: Boolean = false
-    ) = LoginGiveUp.formFailures(previous, silent, closedBy, succeeded)
+        succeeded: Boolean = false,
+        networkHeld: Boolean = true
+    ) = LoginGiveUp.formFailures(previous, silent, closedBy, succeeded, networkHeld)
 
     @Test
     fun aSilentLoginStuckOnTheFormCounts() {
@@ -34,10 +35,28 @@ class LoginGiveUpTest {
     }
 
     @Test
-    fun retryingStopsAfterThreeFormsOrOnceRestartsAreUsedUp() {
-        assertNull(LoginGiveUp.stopReason(gaveUp = false, formFailures = 2))
-        assertEquals("login_form", LoginGiveUp.stopReason(gaveUp = false, formFailures = 3))
-        assertEquals("gave_up", LoginGiveUp.stopReason(gaveUp = true, formFailures = 0))
+    fun aCloseAfterTheNetworkDroppedIsNotProofOfTheForm() {
+        assertEquals(0, after(2, networkHeld = false))
+    }
+
+    @Test
+    fun aSlowLoginGetsTwentySecondsAndStillEndsBeforeTheResultTimeout() {
+        assertEquals(20_000L, LoginGiveUp.WATCHDOG_MS)
+        assertTrue(LoginGiveUp.WATCHDOG_MS < SilentLogin.RESULT_TIMEOUT_MS)
+    }
+
+    @Test
+    fun onlyThreeFormsStopTheRetrying() {
+        assertFalse(LoginGiveUp.stopsRetrying(formFailures = 2))
+        assertTrue(LoginGiveUp.stopsRetrying(formFailures = 3))
+    }
+
+    @Test
+    fun staffAreAskedForAfterThreeFormsOrOnceRestartsAreUsedUp() {
+        assertNull(LoginGiveUp.staffReason(gaveUp = false, formFailures = 2))
+        assertEquals("login_form", LoginGiveUp.staffReason(gaveUp = false, formFailures = 3))
+        assertEquals("login_form", LoginGiveUp.staffReason(gaveUp = true, formFailures = 3))
+        assertEquals("gave_up", LoginGiveUp.staffReason(gaveUp = true, formFailures = 0))
     }
 
     @Test

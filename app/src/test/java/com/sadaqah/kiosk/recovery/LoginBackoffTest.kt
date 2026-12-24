@@ -33,6 +33,21 @@ class LoginBackoffTest {
     }
 
     @Test
+    fun onceRestartsAreUsedUpItRetriesHourly() {
+        fun hourly(atMinute: Long, waiting: Boolean = true) =
+            backoff.due(nowMs = atMinute * minute, waiting = waiting, mayRun = true, hourly = true)
+        assertFalse(hourly(0))
+        assertFalse(hourly(59))
+        assertTrue(hourly(60))
+        assertFalse(hourly(119))
+        assertTrue(hourly(120))
+        // A success ends the wait; the next logout starts on the short delays again.
+        assertFalse(hourly(121, waiting = false))
+        assertFalse(due(122))
+        assertTrue(due(127))
+    }
+
+    @Test
     fun nothingToWaitForStartsTheBackoffOver() {
         due(0)
         assertTrue(due(5))
