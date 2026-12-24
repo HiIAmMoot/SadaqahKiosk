@@ -325,6 +325,10 @@ Before you publish a hotfix:
 - **Test it on one kiosk first.** Publish it as a [preview](#preview-releases), pin that kiosk to the version in **Settings**, and only publish it as Latest once it works there. After that, every kiosk on 2.1.0 or later that follows Latest installs it the same night.
 - **Mark the next release too if it follows closely.** If a normal release comes out while some kiosks may not have the hotfix yet, give it the `Hotfix: yes` line as well. Kiosks only go to the newest release, so the ones that missed the hotfix would otherwise wait the full grace period again.
 
+#### Pulling a release
+
+Deleting the newest release, turning it back into a draft or marking it as a pre-release makes kiosks on **Latest** that already installed it go back to the newest release that is left. This applies to kiosks on 2.1.0 or later with auto-update on. They go back after the grace period, or at the next nightly window if the release that is left has the `Hotfix: yes` line.
+
 Preflight gates that block any install path:
 - Not device-owner
 - No internet
