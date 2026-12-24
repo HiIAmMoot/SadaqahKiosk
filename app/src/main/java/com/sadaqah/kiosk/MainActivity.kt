@@ -2475,29 +2475,28 @@ class MainActivity : FragmentActivity() {
             // A payment can have started while waiting for the lock.
             if (paymentBusy()) return@withLock false
             maintenanceReason = MaintenanceReason.Reinitializing
+            try {
+                val outcome = reauthenticateSilently()
+                if (outcome != LoginOutcome.Success) {
+                    Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
+                    // The login screen takes over, so no payment can start without a session.
+                    return@withLock false
+                }
 
-            val outcome = reauthenticateSilently()
-            if (outcome != LoginOutcome.Success) {
-                Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
-                // The login screen takes over, so no payment can start without a session.
+                // Reorder rationale: do auth FIRST while BT is still up, then tear the
+                // card reader down and power-cycle the radio. This avoids the SumUp SDK
+                // re-authing against a freshly-cycled BT stack mid-bring-up.
+                disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
+                bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
+
+                // The end of the Bluetooth cycle has already woken the reader.
+                Log.d("SumUpDebug", "Reinit complete")
+                true
+            } finally {
+                // Also after a throw, or the maintenance screen never leaves. Only our own
+                // state: a NetworkOutage that started mid-reinit keeps the offline screen.
                 if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
-                return@withLock false
             }
-
-            // Reorder rationale: do auth FIRST while BT is still up, then tear the
-            // card reader down and power-cycle the radio. This avoids the SumUp SDK
-            // re-authing against a freshly-cycled BT stack mid-bring-up.
-            disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
-            bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
-
-            // Don't clobber a NetworkOutage state — if connectivity died mid-reinit, keep showing
-            // the offline screen instead of flashing back to the donation grid.
-            if (maintenanceReason == MaintenanceReason.Reinitializing) {
-                maintenanceReason = null
-            }
-            // The end of the Bluetooth cycle has already woken the reader.
-            Log.d("SumUpDebug", "Reinit complete")
-            true
         }
     }
 
