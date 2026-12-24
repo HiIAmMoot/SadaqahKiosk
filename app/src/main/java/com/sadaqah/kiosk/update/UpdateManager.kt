@@ -138,6 +138,10 @@ fun pinIsPreview(pinned: SemVer, listed: List<ReleaseInfo>, storedPreviewPin: St
 fun unattendedInstallAllowed(autoUpdateEnabled: Boolean, quarantined: Boolean): Boolean =
     autoUpdateEnabled && !quarantined
 
+/** Whether a confirmation given for [confirmedTag] still covers the release now shown. */
+fun updateConfirmValid(confirmedTag: String?, shownTag: String?): Boolean =
+    confirmedTag != null && confirmedTag == shownTag
+
 /** Runs [start] unless a payment is in progress. Returns whether it ran. */
 internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
     if (paymentBusy()) return false

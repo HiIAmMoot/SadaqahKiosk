@@ -69,6 +69,7 @@ import com.sadaqah.kiosk.update.SemVer
 import com.sadaqah.kiosk.update.UpdateManager
 import com.sadaqah.kiosk.update.UpdateState
 import com.sadaqah.kiosk.update.UpdateWatchdogReceiver
+import com.sadaqah.kiosk.update.updateConfirmValid
 import java.time.Instant
 import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
@@ -380,7 +381,8 @@ class MainActivity : FragmentActivity() {
     private var analyticsBackoffTickerJob: Job? = null
     var analyticsTestState by mutableStateOf<TestConnectionState>(TestConnectionState.Idle)
     var setupStatusFromOffline by mutableStateOf(false)
-    var showUpdateConfirm by mutableStateOf(false)
+    /** Release the operator opened the update confirmation for; null when it is closed. */
+    var updateConfirmTag by mutableStateOf<String?>(null)
     var showUpdatingOverlay by mutableStateOf(false)
     lateinit var updateManager: UpdateManager
         private set
@@ -780,6 +782,7 @@ class MainActivity : FragmentActivity() {
                         // screensaver takes the reader away.
                         if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null && !checkoutOpen) {
                             isScreensaverActive = true
+                            updateConfirmTag = null
                             Log.d("Screensaver", "Activated after idle")
                             dropPendingPayment()
                             disconnectCardReader()
@@ -828,10 +831,16 @@ class MainActivity : FragmentActivity() {
                         // doesn't hang the kiosk in those screens.
                         val onSettingsStack = isEditingSettings
                         val onCustomAmount = showCustomAmountScreen
-                        if (idleTime > INACTIVITY_BOUNCE_MS && (onSettingsStack || onCustomAmount)) {
+                        // A newer release closes a confirmation given for the old one.
+                        if (!updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag)) {
+                            updateConfirmTag = null
+                        }
+                        val onUpdateConfirm = updateConfirmTag != null
+                        if (idleTime > INACTIVITY_BOUNCE_MS && (onSettingsStack || onCustomAmount || onUpdateConfirm)) {
                             Log.d("InactivityBounce", "Returning to donation grid after ${idleTime}ms idle")
                             showCustomAmountScreen = false
                             customAmountInput = ""
+                            updateConfirmTag = null
                             isEditingSettings = false
                             if (onSettingsStack) holdPayments()
                             isPickingColor = false
@@ -1021,7 +1030,7 @@ class MainActivity : FragmentActivity() {
                     onLogout = { logout() },
                     updateState = updateManager.state,
                     showUpdatingOverlay = showUpdatingOverlay,
-                    showUpdateConfirm = showUpdateConfirm,
+                    showUpdateConfirm = updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag),
                     latestUpdate = updateManager.latestKnown,
                     hasUpdateAvailable = updateManager.hasActionableUpdate() && !settings.hideUpdatePrompts,
                     currentVersionLabel = updateManager.currentVersion,
@@ -1670,6 +1679,7 @@ class MainActivity : FragmentActivity() {
         disclosureView = null
         disclosurePendingUrl = null
         isScreensaverActive = true
+        updateConfirmTag = null
         if (isConnectingCardReader) syntheticCloseReader = "screensaver"
         finishActivity(2)
         disconnectCardReader()
@@ -3836,13 +3846,15 @@ class MainActivity : FragmentActivity() {
     fun onUpdateBadgeTapped() {
         authenticateWithBiometrics(
             this,
-            onSuccess = { showUpdateConfirm = true },
+            onSuccess = { updateConfirmTag = updateManager.latestKnown?.tag },
             onError = { error -> Toast.makeText(this, error, Toast.LENGTH_SHORT).show() }
         )
     }
 
     fun onUpdateConfirmInstall() {
-        showUpdateConfirm = false
+        val confirmed = updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag)
+        updateConfirmTag = null
+        if (!confirmed) return
         // Show the overlay BEFORE startUpdateNow so the user doesn't see the
         // settings screen briefly while preflight + download runs. Preflight
         // failures will flip it back off via onFinishInstall.
@@ -3889,7 +3901,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun onUpdateConfirmLater() {
-        showUpdateConfirm = false
+        updateConfirmTag = null
     }
 
     fun manualCheckForUpdates() {
