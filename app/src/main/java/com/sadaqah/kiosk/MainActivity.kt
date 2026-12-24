@@ -108,6 +108,8 @@ private const val SESSION_RESTART_DELAY_MS = 5_000L
 private const val SUMUP_LOGIN_AT_KEY = "sumup_login_at"
 /** A restart for a fresh SumUp session is still owed; see [SessionRefresh]. */
 private const val SESSION_REFRESH_PENDING_KEY = "sumup_refresh_pending"
+/** The currency of donations recorded before each one stored its own. */
+private const val LEGACY_CURRENCY_KEY = "legacy_donation_currency"
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 /** Hash of the destination the activation belongs to. */
 private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
@@ -441,6 +443,14 @@ class MainActivity : FragmentActivity() {
             processStarted = true
             sessionRefreshPending = false
         }
+        // Stamped on the first start that finds saved settings, before provisioning or an
+        // import can change the currency.
+        if (!prefs.contains(LEGACY_CURRENCY_KEY)) {
+            prefs.getString("settings", null)?.let {
+                val currency = parseStoredSettings(it).currency
+                prefs.edit { putString(LEGACY_CURRENCY_KEY, currency) }
+            }
+        }
         // Recreated while SumUp is in front: its result is still coming.
         val restoredAtMs = System.currentTimeMillis()
         pendingCheckouts.peek()
@@ -569,7 +579,7 @@ class MainActivity : FragmentActivity() {
         // the same URI are no-ops.
         LogoColorExtractor.refresh(this, settings.logoUri)
 
-        donationHistory = DonationHistory(this)
+        donationHistory = DonationHistory(this) { prefs.getString(LEGACY_CURRENCY_KEY, null) }
         // Bootstrap this device's own installId and donation-stats anchor. Runs
         // unconditionally — not gated on "did we have stored settings?" — so a
         // genuinely fresh install gets both on its first boot, not its second.

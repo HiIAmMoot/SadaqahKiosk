@@ -41,6 +41,27 @@ class DonationCurrencyTest {
         assertEquals("EUR", entries[1].currency)
     }
 
+    /** No kiosk has changed currency before this, so old lines are in the one configured
+     *  when the app was upgraded, whatever is configured now. */
+    @Test
+    fun linesWithoutACurrencyReadAsTheOneStampedAtTheUpgrade() {
+        val dir = temp.newFolder()
+        File(dir, "donations").mkdirs()
+        File(dir, "donations/donations.2023.jsonl")
+            .writeText("""{"t":$now,"a":"5.00"}""" + "\n")
+        var stamp: String? = "GBP"
+        val history = DonationHistory(dir, legacyCurrency = { stamp })
+
+        history.append(BigDecimal("2.00"), "EUR", now + 1)
+        assertEquals(listOf("GBP", "EUR"), history.readAll().map { it.currency })
+        assertEquals(listOf("GBP", "EUR"), history.readSince(now).map { it.currency })
+        val rows = DonationCsvExporter.csv(history.readAll()).trim().lines()
+        assertEquals("GBP", rows[1].split(",")[2])
+
+        stamp = null
+        assertNull(history.readAll().first().currency)
+    }
+
     @Test
     fun totalsAreKeptApartPerCurrencyWithTheCurrentOneFirstAndUnknownLast() {
         val entries = listOf(entry("1", null), entry("2", "GBP"), entry("3", "EUR"), entry("4", "EUR"))

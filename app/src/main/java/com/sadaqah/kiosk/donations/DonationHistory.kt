@@ -26,12 +26,17 @@ import java.util.TimeZone
  *
  *   { "t": <unix-ms>, "a": "<decimal>", "c": "<currency code>" }
  *
- * Lines written before the currency was stored have no "c" and read as unknown.
+ * Lines written before the currency was stored have no "c" and read as [legacyCurrency], or as
+ * unknown when that is null.
  * There is no FX conversion: amounts in different currencies are totalled apart.
  */
-class DonationHistory(private val filesDir: File) {
+class DonationHistory(
+    private val filesDir: File,
+    /** The currency configured when the app that stores one was first started. */
+    private val legacyCurrency: () -> String? = { null }
+) {
 
-    constructor(context: Context) : this(context.filesDir)
+    constructor(context: Context, legacyCurrency: () -> String?) : this(context.filesDir, legacyCurrency)
 
     private val dir: File = File(filesDir, "donations").apply { if (!exists()) mkdirs() }
 
@@ -127,7 +132,7 @@ class DonationHistory(private val filesDir: File) {
             val obj = JsonParser.parseString(trimmed).asJsonObject
             val t = obj.get("t")?.asLong ?: return null
             val a = obj.get("a")?.asString ?: return null
-            Entry(t, BigDecimal(a), obj.get("c")?.asString)
+            Entry(t, BigDecimal(a), obj.get("c")?.asString ?: legacyCurrency())
         } catch (_: Exception) {
             null
         }
