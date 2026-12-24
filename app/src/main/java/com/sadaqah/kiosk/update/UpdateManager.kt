@@ -197,7 +197,11 @@ class UpdateManager(
     private val onNotification: (UpdateNotification) -> Unit,
     private val prepareForInstall: () -> Unit = {},
     /** True while a donor's payment is queued or open; nothing is installed over it. */
-    private val paymentBusy: () -> Boolean = { false }
+    private val paymentBusy: () -> Boolean = { false },
+    /** Null when the releases could not be read. A parameter so a test can fail the request. */
+    private val listReleases: suspend (RepoCoords) -> List<ReleaseInfo>? = {
+        GitHubReleasesClient(it.owner, it.name).listReleases()
+    }
 ) {
     // @Volatile because persistSettings now writes this from Dispatchers.Default
     // as well as from the main thread. Each scope.launch already supplies a
@@ -353,8 +357,7 @@ class UpdateManager(
                 return@launch
             }
             try {
-                val client = GitHubReleasesClient(coords.owner, coords.name)
-                val all = client.listReleases()
+                val all = listReleases(coords)
                 if (all == null) {
                     // What is already known and its grace time stay as they are.
                     if (!silent) onNotification(UpdateNotification.CheckFailed)
