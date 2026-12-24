@@ -13,6 +13,12 @@ object SilentLogin {
     /** No result by then counts as a failed login. */
     const val RESULT_TIMEOUT_MS = 30_000L
     const val RETRY_DELAY_MS = 60_000L
+    /** Labels the close of a login that never answered. */
+    const val TIMEOUT_CLOSE_LABEL = "silent_timeout"
+
+    /** A result arriving from that close: the attempt is already counted as failed. */
+    fun isLateTimeoutClose(closedBy: String?, loginSucceeded: Boolean): Boolean =
+        closedBy == TIMEOUT_CLOSE_LABEL && !loginSucceeded
 
     fun outcome(loggedIn: Boolean, interrupted: Boolean): LoginOutcome = when {
         interrupted -> LoginOutcome.Interrupted

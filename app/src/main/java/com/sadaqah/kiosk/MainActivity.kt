@@ -1144,6 +1144,10 @@ class MainActivity : FragmentActivity() {
                     loginClosedForOutage = false
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
+                } else if (SilentLogin.isLateTimeoutClose(closedBy, loginSucceeded)) {
+                    Log.d("SumUpLogin", "Late result of a timed-out silent login \u2014 suppressing")
+                    stopPairingUnpin()
+                    scheduleAutoPinIfReady()
                 } else if (loginClosedForOutage) {
                     loginClosedForOutage = false
                     Log.d("SumUpLogin", "Login result for outage-closed window — suppressing")
@@ -1400,9 +1404,17 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             reinitMutex.withLock {
                 maintenanceReason = MaintenanceReason.Reinitializing
-                reauthenticateSilently()
-                if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
-                if (isLoggedIn) prepareCardReader()
+                try {
+                    reauthenticateSilently()
+                    if (isLoggedIn) prepareCardReader()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    // Nothing catches it above us; the backoff tries again.
+                    Log.e("SumUpLogin", "Silent re-login threw: ${t::class.java.name}: ${t.message}")
+                } finally {
+                    if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+                }
             }
         }
     }
@@ -1460,6 +1472,11 @@ class MainActivity : FragmentActivity() {
         var outcome = withTimeoutOrNull(SilentLogin.RESULT_TIMEOUT_MS) { pending.await() }
         if (silentLoginResult === pending) silentLoginResult = null
         if (outcome == null) {
+            // Or no login would ever be tried again: the screen never answered.
+            loginInFlight = false
+            startupLoginWaiting = false
+            syntheticCloseLogin = SilentLogin.TIMEOUT_CLOSE_LABEL
+            finishActivity(1)
             outcome = if (isNetworkAvailable) LoginOutcome.Failed else LoginOutcome.Interrupted
             if (outcome == LoginOutcome.Failed) {
                 Log.w("SumUpLogin", "Silent login gave no result")

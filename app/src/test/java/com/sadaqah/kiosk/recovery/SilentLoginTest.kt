@@ -2,6 +2,8 @@ package com.sadaqah.kiosk.recovery
 
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class SilentLoginTest {
@@ -57,5 +59,14 @@ class SilentLoginTest {
     fun anUninterruptedResultSpeaksForItself() {
         assertEquals(LoginOutcome.Success, SilentLogin.outcome(loggedIn = true, interrupted = false))
         assertEquals(LoginOutcome.Failed, SilentLogin.outcome(loggedIn = false, interrupted = false))
+    }
+
+    /** The attempt already counted as failed; its late cancel must not count again. */
+    @Test
+    fun aLateCancelFromOurOwnTimeoutCloseIsNotASecondFailure() {
+        assertTrue(SilentLogin.isLateTimeoutClose(SilentLogin.TIMEOUT_CLOSE_LABEL, loginSucceeded = false))
+        assertFalse(SilentLogin.isLateTimeoutClose(SilentLogin.TIMEOUT_CLOSE_LABEL, loginSucceeded = true))
+        assertFalse(SilentLogin.isLateTimeoutClose("login_watchdog", loginSucceeded = false))
+        assertFalse(SilentLogin.isLateTimeoutClose(null, loginSucceeded = false))
     }
 }
