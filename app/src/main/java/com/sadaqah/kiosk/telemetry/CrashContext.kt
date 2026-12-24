@@ -7,8 +7,8 @@ import com.sadaqah.kiosk.model.Settings
  * Activity.
  *
  * The uncaught-exception handler is process-global and installed once, but
- * `MainActivity` declares no `android:configChanges` and is recreated on any
- * configuration change. A handler holding the first Activity would read a dead
+ * `MainActivity` is still recreated on configuration changes such as locale or
+ * font size. A handler holding the first Activity would read a dead
  * instance from then on — so an operator who turned analytics off would still
  * get a crash row. Plain @Volatile rather than Compose snapshot state because a
  * snapshot read from a dying thread could block on the snapshot lock, and a

@@ -372,10 +372,12 @@ if ($Payload -or $Ssid) {
 # --- screen ---------------------------------------------------------------
 Step "configuring screen"
 Sh "settings put system screen_off_timeout 2147483647" -What "screen timeout" -Fatal | Out-Null
+Sh "settings put system accelerometer_rotation 0" -What "auto-rotate off" -Fatal | Out-Null
+Sh "settings put system user_rotation 0" -What "portrait" | Out-Null
 Sh "settings put system screen_brightness_mode 1" -What "adaptive brightness" | Out-Null
 Sh "settings put secure lock_to_app_enabled 1" -What "pinning fallback" | Out-Null
 Sh "svc power stayon true" -What "stay awake while charging" | Out-Null
-Ok "never sleeps, adaptive brightness, pinning allowed"
+Ok "never sleeps, auto-rotate off, portrait, adaptive brightness, pinning allowed"
 
 # --- sound ----------------------------------------------------------------
 # A kiosk stands in a prayer hall: no clicks, chimes or charging sounds. The

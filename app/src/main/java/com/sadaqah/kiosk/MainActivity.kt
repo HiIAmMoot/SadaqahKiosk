@@ -141,9 +141,9 @@ private const val BLUETOOTH_OFF_RECOVERY_MS = 60L * 1000
 private const val PROVISIONING_CONSUMED_RUN_ID_KEY = "provisioning_consumed_run_id"
 
 /** Outlives any single Activity instance on purpose: a provisioning run must
- *  survive the config-change recreation that a rotation, locale change or
- *  dark-mode toggle would otherwise trigger mid-import (this Activity
- *  declares no `android:configChanges`), which `lifecycleScope` — cancelled
+ *  survive the config-change recreation that a locale or font-size change
+ *  would otherwise trigger mid-import (the manifest only handles rotation,
+ *  screen size and dark mode in place), which `lifecycleScope` — cancelled
  *  at `onDestroy` — cannot. Never explicitly cancelled: every path through
  *  `runProvisioning` ends in `Runtime.getRuntime().exit(0)`, so nothing
  *  outlives the one attempt it was created for. */
@@ -2740,8 +2740,8 @@ class MainActivity : FragmentActivity() {
         // one — savedNetworkFallbackJob is cancelled by startConnectivityPolling
         // on the offline→online transition, which is precisely the event this
         // scan is waiting for, as well as by its own re-arm, by onDestroy, and
-        // by lifecycleScope on every configuration change (this Activity
-        // declares no android:configChanges). The receiver closes over the
+        // by lifecycleScope on every configuration change that recreates this
+        // Activity (locale, font size). The receiver closes over the
         // Activity, so a leak here retains a destroyed one.
         //
         // Unregistering twice is harmless — the second throws and is swallowed
@@ -3062,9 +3062,9 @@ class MainActivity : FragmentActivity() {
 
         showProvisioningScreen()
 
-        // provisioningScope, not lifecycleScope: this Activity declares no
-        // android:configChanges, so a rotation, locale or dark-mode change
-        // recreates it and would cancel a lifecycleScope coroutine mid-import —
+        // provisioningScope, not lifecycleScope: a locale or font-size change
+        // recreates this Activity and would cancel a lifecycleScope coroutine
+        // mid-import —
         // the same "stuck on the Provisioning… screen forever" outcome the
         // try/finally below exists to prevent, just triggered by the platform
         // instead of a throw. See provisioningScope's doc.
