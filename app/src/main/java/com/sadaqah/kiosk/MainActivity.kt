@@ -177,6 +177,10 @@ class MainActivity : FragmentActivity() {
     /** The tapped amount waiting for the reader to settle; the UI ignores taps while set. */
     private var pendingPaymentAmount by mutableStateOf<String?>(null)
     private var pendingPaymentJob: Job? = null
+    /** A checkout lost the SumUp session and no payment has succeeded since; see [SessionRecovery]. */
+    private var sessionUnproven = false
+    /** True while the silent login after a lost session holds the maintenance screen up. */
+    private var sessionRecoveryInFlight = false
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -1093,8 +1097,14 @@ class MainActivity : FragmentActivity() {
                     // again. Zeroing restart_count here would make
                     // MAX_RESTARTS unreachable for that entire fault class.
                     // See RestartManager.clearReinitFailures's KDoc.
-                    restartManager.clearReinitFailures()
-                    scheduleRestartCounterReset()
+                    val alreadyLoggedIn = LoginResult.isAlreadyLoggedIn(
+                        resultCode,
+                        data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    )
+                    if (SessionRecovery.clearsReinitFailures(sessionUnproven, alreadyLoggedIn)) {
+                        restartManager.clearReinitFailures()
+                        scheduleRestartCounterReset()
+                    }
                     if (firstLogIn) {
                         firstLogIn = false
                         if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
@@ -1137,6 +1147,11 @@ class MainActivity : FragmentActivity() {
                         "reinit_failures"
                     )
                     handleRestartResult(result, "reinit_failures")
+                }
+                if (sessionRecoveryInFlight) {
+                    sessionRecoveryInFlight = false
+                    if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+                    if (isLoggedIn) prepareCardReader()
                 }
             }
             2 -> {
@@ -1194,6 +1209,7 @@ class MainActivity : FragmentActivity() {
                     // just that login succeeded.
                     restartManager.clearCounters()
                     scheduleRestartCounterReset()
+                    sessionUnproven = false
                     // Append to donation history if tracking is on.
                     if (settings.donationTrackingEnabled) {
                         lastPaymentAmount?.let { donationHistory.append(it) }
@@ -1235,10 +1251,50 @@ class MainActivity : FragmentActivity() {
                             )
                         })
                     }
+                    if (isLoggedIn && SessionRecovery.onCheckoutFailure(errorCode, sdkReportsLoggedIn())) {
+                        recoverLostSession(errorCode, errorMessage)
+                    }
                 }
             }
         }
         super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun sdkReportsLoggedIn(): Boolean = try {
+        SumUpAPI.isLoggedIn()
+    } catch (t: Throwable) {
+        true
+    }
+
+    /**
+     * Stops payments and logs in again after a checkout showed the session is gone. The
+     * failed donation is not replayed.
+     */
+    private fun recoverLostSession(errorCode: Int, errorMessage: String) {
+        Log.w("SumUpLogin", "Session lost during checkout (code $errorCode) \u2014 logging in again")
+        dropPendingPayment()
+        isLoggedIn = false
+        sessionUnproven = true
+        // So a network restore retries the login if this attempt cannot run.
+        autoLoginPending = true
+        val result = restartManager.recordReinitFailure()
+        reportRestart(
+            result,
+            DiagnosticKind.SUMUP_REINIT_FAILED,
+            {
+                DiagnosticEvents.sumUpFailureDetail(
+                    errorCode,
+                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                    closedBy = null
+                )
+            },
+            "reinit_failures"
+        )
+        handleRestartResult(result, "reinit_failures")
+        if (!isNetworkAvailable) return
+        sessionRecoveryInFlight = true
+        maintenanceReason = MaintenanceReason.Reinitializing
+        authenticate(affiliateKey, silent = true)
     }
 
     /**
