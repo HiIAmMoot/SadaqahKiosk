@@ -215,6 +215,7 @@ class MainActivity : FragmentActivity() {
     private var connectivityPollJob: Job? = null
     private var wifiCycleJob: Job? = null
     private var bluetoothCycleJob: Job? = null
+    private var radioGraceJob: Job? = null
     private var savedNetworkFallbackJob: Job? = null
     private var cardReaderPageTimeoutJob: Job? = null
     private var bluetoothWatchdogJob: Job? = null
@@ -770,6 +771,7 @@ class MainActivity : FragmentActivity() {
             override fun onReceive(context: Context, intent: Intent) {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
                 isBluetoothEnabled = state == BluetoothAdapter.STATE_ON
+                radioGraceJob?.cancel()
                 if (!isBluetoothEnabled) {
                     // No autoPinJob cancel: Bluetooth off no longer blocks pinning.
                     bluetoothRecoveryManager.onBluetoothOff()
@@ -777,8 +779,13 @@ class MainActivity : FragmentActivity() {
                     // The radio came back outside a deliberate cycle, which wakes the
                     // reader itself.
                     if (!isBluetoothCycling()) {
-                        prepareCardReader()
+                        // Held from now, so no tap starts a checkout during the grace.
                         holdPayments()
+                        radioGraceJob = lifecycleScope.launch {
+                            delay(PaymentGate.RADIO_GRACE_MS)
+                            prepareCardReader()
+                            holdPayments()
+                        }
                     }
                     bluetoothRecoveryManager.onBluetoothOn()
                     scheduleAutoPinIfReady()
