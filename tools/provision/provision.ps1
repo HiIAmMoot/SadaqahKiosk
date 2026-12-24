@@ -623,7 +623,14 @@ if ($Payload) {
     # carries nothing, so `applied` alone would pass a kiosk that takes no
     # payments and reports nowhere.
     if (-not $result.affiliateKeyRestored)  { Die "applied, but no affiliate key — was the export taken with keys included?" }
-    if (-not $result.destinationRestoredFromPayload) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+    # Apps before 2.1.0 do not write destinationRestoredFromPayload; they only say
+    # whether some destination is configured.
+    if ($result.PSObject.Properties.Name -contains 'destinationRestoredFromPayload') {
+        if (-not $result.destinationRestoredFromPayload) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+    } else {
+        if (-not $result.destinationConfigured) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+        Warn "this app version cannot say whether the reporting destination came from this payload: check it in Settings > Analytics"
+    }
     if ($Logo -and -not $result.logoDecodable) { Die "logo was copied but could not be decoded — check the image" }
 
     Ok "imported: $($result.kioskCode) / $($result.kioskName), install $($result.installId)"
