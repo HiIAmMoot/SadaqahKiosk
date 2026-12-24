@@ -235,6 +235,7 @@ class MainActivity : FragmentActivity() {
     private var loginRetryJob: Job? = null
     private var loginInFlight = false
     private val loginBackoff = LoginBackoff()
+    private val expiryBreaker = ExpiryBreaker()
     /** Held by whoever is logging in again behind the maintenance screen, so two such paths
      *  can't end each other's screen or login. */
     private val reinitMutex = Mutex()
@@ -1373,6 +1374,7 @@ class MainActivity : FragmentActivity() {
                     restartManager.clearCounters()
                     scheduleRestartCounterReset()
                     sessionUnproven = false
+                    expiryBreaker.reset()
                     pendingCheckouts.settle { checkout ->
                         val amount = runCatching { BigDecimal(checkout.amountPlain) }.getOrNull()
                             ?: return@settle
@@ -1511,6 +1513,7 @@ class MainActivity : FragmentActivity() {
         )
         if (!expired) return false
         Log.w("SumUpLogin", "SumUp says it is logged out \u2014 logging in again")
+        expiryBreaker.expired(SystemClock.elapsedRealtime())
         val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
         val snapshot = sumUpSnapshot()
         reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
@@ -2514,7 +2517,8 @@ class MainActivity : FragmentActivity() {
             Log.w("SumUpPayment", "Checkout already open \u2014 not starting another")
             return
         }
-        if (renewExpiredSession()) {
+        // Once the breaker trips, SumUp's own answer decides; see [ExpiryBreaker].
+        if (!expiryBreaker.tripped && renewExpiredSession()) {
             Toast.makeText(this, TranslationManager.currentStrings().reinitializing, Toast.LENGTH_SHORT).show()
             return
         }
