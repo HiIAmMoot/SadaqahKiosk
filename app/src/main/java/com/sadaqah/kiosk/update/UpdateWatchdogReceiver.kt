@@ -280,8 +280,11 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
             0L
         }
 
+        /** When the pending install was armed, or 0. */
+        fun installArmedAt(ctx: Context): Long = prefs(ctx).getLong(KEY_INSTALL_ATTEMPTED_AT, 0L)
+
         /** An install was committed and the watchdog has not judged it yet. */
-        fun isInstallPending(ctx: Context): Boolean = prefs(ctx).getLong(KEY_INSTALL_ATTEMPTED_AT, 0L) != 0L
+        fun isInstallPending(ctx: Context): Boolean = installArmedAt(ctx) != 0L
 
         fun disarm(ctx: Context) {
             prefs(ctx).edit { remove(KEY_INSTALL_ATTEMPTED_AT).remove(KEY_INSTALL_SEQ) }

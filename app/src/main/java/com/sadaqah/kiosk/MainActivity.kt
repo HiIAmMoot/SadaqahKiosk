@@ -4249,7 +4249,8 @@ class MainActivity : FragmentActivity() {
             resetState = true
         } else {
             resetState = false
-            if (AppReset.refused(showUpdatingOverlay, UpdateWatchdogReceiver.isInstallPending(this))) {
+            val armedAt = UpdateWatchdogReceiver.installArmedAt(this)
+            if (AppReset.refused(showUpdatingOverlay, armedAt, System.currentTimeMillis())) {
                 Toast.makeText(this, strings.updateInProgress, Toast.LENGTH_LONG).show()
                 return
             }

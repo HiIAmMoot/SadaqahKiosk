@@ -15,9 +15,21 @@ class AppResetTest {
 
     @Test
     fun resetIsRefusedWhileAnUpdateIsInstalling() {
-        assertTrue(AppReset.refused(updating = true, installPending = false))
-        assertTrue(AppReset.refused(updating = false, installPending = true))
-        assertFalse(AppReset.refused(updating = false, installPending = false))
+        assertTrue(AppReset.refused(updating = true, installArmedAtMs = 0L, nowMs = NOW))
+        assertTrue(AppReset.refused(updating = false, installArmedAtMs = NOW - 60_000L, nowMs = NOW))
+        assertFalse(AppReset.refused(updating = false, installArmedAtMs = 0L, nowMs = NOW))
+    }
+
+    /** A marker nothing ever cleared must not block Reset App for good. */
+    @Test
+    fun anOldInstallMarkerIsIgnored() {
+        assertFalse(AppReset.refused(updating = false, installArmedAtMs = NOW - 15 * 60_000L, nowMs = NOW))
+        // Stamped by a clock that has since been set back.
+        assertFalse(AppReset.refused(updating = false, installArmedAtMs = NOW + 86_400_000L, nowMs = NOW))
+    }
+
+    private companion object {
+        const val NOW = 100_000_000L
     }
 
     @Test
