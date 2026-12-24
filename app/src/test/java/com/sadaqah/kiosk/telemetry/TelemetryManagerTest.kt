@@ -441,11 +441,13 @@ class TelemetryManagerTest {
         assertEquals("a blocked press must not queue anything", 0, outbox.size())
     }
 
+    /** The next press writes a fresh row, so a kept one would only ever be sent
+     *  as a second, stale activation. Everything else stays queued. */
     @Test
-    fun aFailedActivationLeavesTheRowQueuedSoTheOperatorCanRetry() {
-        val outbox = TelemetryOutbox(temp.newFile())
+    fun aFailedActivationTakesItsRowBackOutOfTheQueue() {
+        val outbox = outboxWith("d1")
         val result = manager(outbox, ConstantPoster(HttpResponse(401, "bad key"))).activate()
-        assertEquals(1, outbox.size())
+        assertEquals(listOf("d1"), outbox.peek().map { it.id })
         // 401 is retryable (not a row-level refusal), so the flush ran and did
         // not land — this must not be reported the same way as FlushBlock.NONE
         // used to make it look, which was indistinguishable from success.
@@ -668,7 +670,7 @@ class TelemetryManagerTest {
         assertTrue(result is ActivationResult.Failed)
         assertEquals(1, poster.callCount)
         assertFalse(poster.bodies[0].contains("\"d1\""))
-        assertEquals(2, outbox.size())
+        assertEquals(listOf("d1"), outbox.peek().map { it.id })
     }
 
     @Test

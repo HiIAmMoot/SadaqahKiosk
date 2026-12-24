@@ -20,10 +20,11 @@ sealed class ActivationResult {
     /** The activation row reached the server. The destination is real. */
     object Succeeded : ActivationResult()
 
-    /** Never attempted — the gate refused for [reason]. The row stays queued. */
+    /** Never attempted — the gate refused for [reason]. Nothing is left queued. */
     data class Blocked(val reason: FlushBlock) : ActivationResult()
 
-    /** Attempted and did not land. [error] is already redacted. Row stays queued. */
+    /** Attempted and did not land. [error] is already redacted. The activation
+     *  row is taken out of the queue again. */
     data class Failed(val error: String?) : ActivationResult()
 }
 
@@ -147,8 +148,7 @@ class TelemetryManager(
      * donations only leave once this has succeeded. This doubles as the
      * configuration smoke test: a successful insert is the operator's confirmation
      * that the destination is real, so a mistyped endpoint surfaces at the bench.
-     * A failure leaves the row queued rather than discarding it, so retrying is
-     * just another flush.
+     * A row that did not land is removed again: the next press writes its own.
      *
      * Activation bypasses the gate's own `activated` check — that flag is what
      * this method exists to earn, so gating on it would make activation
@@ -226,13 +226,20 @@ class TelemetryManager(
         }
 
         val block = flush(only = QueuedEvent(event.id, event.table, event.payloadJson(), clock()))
-        return when {
-            block != FlushBlock.NONE -> ActivationResult.Blocked(block)
-            lastUploadOutcome?.uploadedIds?.contains(event.id) == true -> {
-                lastConfig?.let(onActivated)
-                ActivationResult.Succeeded
-            }
-            else -> ActivationResult.Failed(statusStore.read().lastError)
+        if (block == FlushBlock.NONE && lastUploadOutcome?.uploadedIds?.contains(event.id) == true) {
+            lastConfig?.let(onActivated)
+            return ActivationResult.Succeeded
+        }
+        try {
+            outbox.remove(setOf(event.id))
+        } catch (t: Throwable) {
+            // The failure below is what the operator needs to see. A row left
+            // behind is only an extra activation later.
+        }
+        return if (block != FlushBlock.NONE) {
+            ActivationResult.Blocked(block)
+        } else {
+            ActivationResult.Failed(statusStore.read().lastError)
         }
     }
 
