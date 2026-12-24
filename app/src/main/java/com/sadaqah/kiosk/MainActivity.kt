@@ -106,6 +106,8 @@ private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
 private const val SESSION_RESTART_DELAY_MS = 5_000L
 /** When SumUp last logged in for real, to learn how long its token lives. */
 private const val SUMUP_LOGIN_AT_KEY = "sumup_login_at"
+/** A restart for a fresh SumUp session is still owed; see [SessionRefresh]. */
+private const val SESSION_REFRESH_PENDING_KEY = "sumup_refresh_pending"
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 /** Hash of the destination the activation belongs to. */
 private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
@@ -163,6 +165,10 @@ private val provisioningScope = CoroutineScope(SupervisorJob() + Dispatchers.Def
 @Volatile
 private var provisioningInFlight = false
 
+/** Set by the first [MainActivity.onCreate] of this process, so a recreation can be told
+ *  from a restart. */
+private var processStarted = false
+
 /** The two reads [AnalyticsPresenter.view] needs beyond `settings`, cached
  *  together so they land in Activity state as one atomic assignment rather
  *  than two (which would let composition observe one refreshed and one
@@ -197,6 +203,9 @@ class MainActivity : FragmentActivity() {
     private var sessionUnproven: Boolean
         get() = prefs.getBoolean(SESSION_UNPROVEN_KEY, false)
         set(value) = prefs.edit { putBoolean(SESSION_UNPROVEN_KEY, value) }
+    private var sessionRefreshPending: Boolean
+        get() = prefs.getBoolean(SESSION_REFRESH_PENDING_KEY, false)
+        set(value) = prefs.edit { putBoolean(SESSION_REFRESH_PENDING_KEY, value) }
     /** True while nightly maintenance runs; taps are refused so none can start in the middle of it. */
     private var maintenanceHold = false
     /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
@@ -427,6 +436,11 @@ class MainActivity : FragmentActivity() {
 
         prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         ColorHistory.init(prefs)
+        // A fresh process logs in to SumUp afresh, which is all an owed restart was for.
+        if (!processStarted) {
+            processStarted = true
+            sessionRefreshPending = false
+        }
         // Recreated while SumUp is in front: its result is still coming.
         val restoredAtMs = System.currentTimeMillis()
         pendingCheckouts.peek()
@@ -905,6 +919,7 @@ class MainActivity : FragmentActivity() {
                         }
 
                         retryLoginWhenDue()
+                        restartIfSessionRefreshDue()
 
                         val onDonationScreen = isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null
                         if (onDonationScreen || isScreensaverActive) {
@@ -1387,6 +1402,8 @@ class MainActivity : FragmentActivity() {
             },
             "session_lost"
         )
+        // Owed until a fresh process starts, if it cannot happen now.
+        if (restart != RestartResult.RESTART) sessionRefreshPending = true
         if (restart == null) return
         if (restart == RestartResult.RESTART) {
             lifecycleScope.launch {
@@ -1425,6 +1442,27 @@ class MainActivity : FragmentActivity() {
         autoLoginPending = true
         reloginSilently()
         return true
+    }
+
+    /** Called from the idle loop: makes up an owed restart once nothing is in the way. */
+    private fun restartIfSessionRefreshDue() {
+        val due = SessionRefresh.due(
+            pending = sessionRefreshPending,
+            inputs = NightlyRefreshPolicy.Inputs(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                online = isNetworkAvailable,
+                updating = showUpdatingOverlay,
+                editingSettings = isEditingSettings,
+                maintenanceActive = maintenanceHold || maintenanceReason != null || reinitMutex.isLocked,
+                paymentOpen = paymentBusy() || showThankYou,
+            ),
+            idleMs = System.currentTimeMillis() - lastInteractionTime
+        )
+        // Touches in SumUp's screens and the Wi-Fi panel don't reach the idle clock.
+        if (!due || loginInFlight || isConnectingCardReader || isReconnectingWifi) return
+        if (!restartManager.canRestart()) return
+        relaunchForFreshSession()
     }
 
     /** A silent login behind the maintenance screen. */
@@ -2100,6 +2138,9 @@ class MainActivity : FragmentActivity() {
 
     /** One night's maintenance, run while new payments are held. */
     private suspend fun runNightlyMaintenance() {
+        // Owed from here: any way out of tonight without a restart leaves it for the idle loop.
+        if (!settings.testMode) sessionRefreshPending = true
+
         // An install or restart now would lose an open payment's result.
         if (paymentBusy()) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
         if (!CheckoutWait.awaitIdle(::paymentBusy) { delay(it) }) {

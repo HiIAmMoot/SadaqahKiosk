@@ -38,7 +38,7 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Auto-start on boot**: launches automatically when the device powers on
 - **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner. With device owner, an unpinned kiosk pins itself again after a minute without a touch, unless pairing, the Wi-Fi or Bluetooth panel or an update is holding it open. A manual unpin from settings lasts until 5 minutes pass without a touch in the app (the screensaver and the nightly run end it too)
 - **Screensaver** after configurable idle timeout (60 minutes by default)
-- **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh
+- **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh. A restart that could not happen then is made up at the next quiet moment, and a checkout that shows the session is dead restarts the app too
 - Responsive layout — tuned for Lenovo M9 tablet (800 dp portrait), scales to any Android device
 
 ---
