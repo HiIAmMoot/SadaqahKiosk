@@ -46,6 +46,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.sadaqah.kiosk.model.migrateScreensaverIdle
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.model.SettingsBootstrap
 import com.sadaqah.kiosk.model.SettingsImport
@@ -92,6 +93,7 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
+private const val SCREENSAVER_IDLE_MIGRATED_KEY = "screensaver_idle_migrated_2_0_4"
 
 /** How often a flush is retried while the screensaver stays up. The screensaver
  *  coming up already flushes once; this exists because that attempt can be
@@ -614,6 +616,19 @@ class MainActivity : FragmentActivity() {
         if (dirty) {
             settings = migrated
             saveSettings(settings)
+        }
+
+        // Migration: the screensaver default moved from 10 minutes to an hour.
+        // Runs once, so 600 chosen by hand or imported later is left alone.
+        if (!prefs.getBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, false)) {
+            val saved = settings.screensaverIdleTimeoutSec
+                .takeIf { json?.contains("\"screensaverIdleTimeoutSec\"") == true }
+            val idleSec = migrateScreensaverIdle(saved)
+            if (idleSec != settings.screensaverIdleTimeoutSec) {
+                settings = settings.copy(screensaverIdleTimeoutSec = idleSec)
+                saveSettings(settings)
+            }
+            prefs.edit { putBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, true) }
         }
 
         val store = SharedPreferencesStore(prefs)

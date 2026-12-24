@@ -379,7 +379,7 @@ fun SettingsScreen(
                                 strings.screensaverIdleTimeout, screensaverIdleTimeoutInput, strings.seconds, settings,
                                 onValueChange = { screensaverIdleTimeoutInput = it },
                                 onCommit = {
-                                    val v = screensaverIdleTimeoutInput.toIntOrNull()?.coerceIn(30, 3600) ?: 300
+                                    val v = screensaverIdleTimeoutInput.toIntOrNull()?.coerceIn(30, 3600) ?: 3600
                                     onSettingsChange(settings.copy(screensaverIdleTimeoutSec = v))
                                     screensaverIdleTimeoutInput = v.toString()
                                 }

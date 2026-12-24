@@ -14,7 +14,7 @@ data class Settings(
     val useArabicThankYou: Boolean = true,
     val screensaverStyle: String = "scrolling",
     val screensaverCustomMessage: String = "",
-    val screensaverIdleTimeoutSec: Int = 600,
+    val screensaverIdleTimeoutSec: Int = 3600,
     val screensaverDurationSec: Int = 60,
     val thankYouDurationSec: Int = 3,
     val testMode: Boolean = false,
@@ -80,3 +80,10 @@ data class Settings(
      *  and friends carry restrictions and privacy baggage for no benefit here. */
     val installId: String = ""
 )
+
+/**
+ * The one-time move to the hour-long screensaver default. A kiosk without a
+ * saved value, or still on the old 10 minutes, gets 3600; anything else stays.
+ */
+fun migrateScreensaverIdle(savedSec: Int?): Int =
+    if (savedSec == null || savedSec == 600) 3600 else savedSec
