@@ -2398,8 +2398,8 @@ class MainActivity : FragmentActivity() {
             if (maintenanceReason == MaintenanceReason.Reinitializing) {
                 maintenanceReason = null
             }
+            // The end of the Bluetooth cycle has already woken the reader.
             Log.d("SumUpDebug", "Reinit complete")
-            prepareCardReader()
             true
         }
     }
