@@ -63,6 +63,24 @@ class DestinationBindingTest {
     }
 
     @Test
+    fun aNewKeyKeepsTheLossCountAndForgetsOnlyTheFailures() {
+        activatedKiosk()
+        statusStore.write(
+            TelemetryStatus(
+                lastSuccessMs = 5L,
+                droppedCount = 4,
+                lastError = "HTTP 401",
+                consecutiveFailuresByTable = mapOf(TelemetryTables.DONATIONS to 3),
+                backoffUntilMsByTable = mapOf(TelemetryTables.DONATIONS to 99L)
+            )
+        )
+
+        binding.save("https://a.supabase.co", "key-a2")
+
+        assertEquals(TelemetryStatus(lastSuccessMs = 5L, droppedCount = 4), statusStore.read())
+    }
+
+    @Test
     fun anUpgradedKioskKeepsItsActivationWhenItsDestinationIsSavedAgain() {
         credentials.save("https://a.supabase.co", "key-a")
         activated = true

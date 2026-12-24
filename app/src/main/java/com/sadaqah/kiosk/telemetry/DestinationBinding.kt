@@ -60,10 +60,22 @@ class DestinationBinding(
         val old = readBound()
         if (old == new) return
         if (old != null) {
-            // A new key on the same project still reaches the same data owner,
-            // so those rows keep waiting for the next successful test.
-            if (projectOf(old) != projectOf(new)) outbox.clear()
-            statusStore.write(TelemetryStatus())
+            if (projectOf(old) != projectOf(new)) {
+                outbox.clear()
+                statusStore.write(TelemetryStatus())
+            } else {
+                // A new key on the same project still reaches the same data
+                // owner: the rows keep waiting for the next successful test, and
+                // the count of lost ones still applies. Only the failures the
+                // old key earned are forgotten.
+                statusStore.update {
+                    it.copy(
+                        lastError = null,
+                        consecutiveFailuresByTable = emptyMap(),
+                        backoffUntilMsByTable = emptyMap()
+                    )
+                }
+            }
         }
         clearActivation()
         // Last: until it is written, a flush running alongside refuses to send.
