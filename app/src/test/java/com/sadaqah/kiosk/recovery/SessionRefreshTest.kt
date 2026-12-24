@@ -21,8 +21,9 @@ class SessionRefreshTest {
     private fun due(
         pending: Boolean = true,
         inputs: NightlyRefreshPolicy.Inputs = idle,
-        idleMs: Long = SessionRefresh.IDLE_MS
-    ) = SessionRefresh.due(pending, inputs, idleMs)
+        idleMs: Long = SessionRefresh.IDLE_MS,
+        blocked: Boolean = false
+    ) = SessionRefresh.due(pending, inputs, idleMs, blocked)
 
     @Test
     fun aMissedRestartHappensAtTheFirstQuietMoment() {
@@ -52,6 +53,21 @@ class SessionRefreshTest {
         assertFalse(due(inputs = idle.copy(editingSettings = true)))
         assertFalse(due(inputs = idle.copy(maintenanceActive = true)))
         assertFalse(due(inputs = idle.copy(paymentOpen = true)))
+    }
+
+    @Test
+    fun aDeadSessionWithAnOwedRestartBlocksTheGrid() {
+        assertTrue(SessionRefresh.blocks(sessionUnproven = true, pending = true, testMode = false))
+        assertFalse(SessionRefresh.blocks(sessionUnproven = false, pending = true, testMode = false))
+        assertFalse(SessionRefresh.blocks(sessionUnproven = true, pending = false, testMode = false))
+        assertFalse(SessionRefresh.blocks(sessionUnproven = true, pending = true, testMode = true))
+    }
+
+    @Test
+    fun aBlockedKioskDoesNotWaitForTheScreenToBeLeftAlone() {
+        assertTrue(due(idleMs = 0L, blocked = true))
+        assertFalse(due(pending = false, idleMs = 0L, blocked = true))
+        assertFalse(due(inputs = idle.copy(editingSettings = true), idleMs = 0L, blocked = true))
     }
 
     private var now = 1_000_000L

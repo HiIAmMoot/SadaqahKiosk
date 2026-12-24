@@ -9,9 +9,17 @@ object SessionRefresh {
     /** How long the screen must be untouched first. */
     const val IDLE_MS = 60_000L
 
-    /** As [NightlyRefreshPolicy], except that a logged-out kiosk restarts too. */
-    fun due(pending: Boolean, inputs: NightlyRefreshPolicy.Inputs, idleMs: Long): Boolean =
-        pending && idleMs >= IDLE_MS && NightlyRefreshPolicy.shouldRestart(inputs.copy(loggedIn = true))
+    /** A dead session with the restart still owed: every payment would fail, so none is offered. */
+    fun blocks(sessionUnproven: Boolean, pending: Boolean, testMode: Boolean): Boolean =
+        sessionUnproven && pending && !testMode
+
+    /**
+     * As [NightlyRefreshPolicy], except that a logged-out kiosk restarts too. A [blocked] kiosk
+     * can't be donating, so it doesn't wait for an idle screen.
+     */
+    fun due(pending: Boolean, inputs: NightlyRefreshPolicy.Inputs, idleMs: Long, blocked: Boolean): Boolean =
+        pending && (blocked || idleMs >= IDLE_MS) &&
+            NightlyRefreshPolicy.shouldRestart(inputs.copy(loggedIn = true))
 
     /** Counts the owed restart and runs [relaunch] only if the cooldown and cap allow it. */
     fun relaunchIfAllowed(restartManager: RestartManager, relaunch: () -> Unit) {

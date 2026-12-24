@@ -205,11 +205,22 @@ class MainActivity : FragmentActivity() {
     /** A checkout lost the SumUp session and neither a payment nor a real login has succeeded
      *  since; see [SessionRecovery]. On disk, because the repair is a process restart. */
     private var sessionUnproven: Boolean
-        get() = prefs.getBoolean(SESSION_UNPROVEN_KEY, false)
-        set(value) = prefs.edit { putBoolean(SESSION_UNPROVEN_KEY, value) }
+        get() = sessionUnprovenState
+        set(value) {
+            sessionUnprovenState = value
+            prefs.edit { putBoolean(SESSION_UNPROVEN_KEY, value) }
+        }
     private var sessionRefreshPending: Boolean
-        get() = prefs.getBoolean(SESSION_REFRESH_PENDING_KEY, false)
-        set(value) = prefs.edit { putBoolean(SESSION_REFRESH_PENDING_KEY, value) }
+        get() = sessionRefreshPendingState
+        set(value) {
+            sessionRefreshPendingState = value
+            prefs.edit { putBoolean(SESSION_REFRESH_PENDING_KEY, value) }
+        }
+    // Compose state so the screen follows the two flags; loaded in onCreate.
+    private var sessionUnprovenState by mutableStateOf(false)
+    private var sessionRefreshPendingState by mutableStateOf(false)
+    private val sessionBlocked: Boolean
+        get() = SessionRefresh.blocks(sessionUnproven, sessionRefreshPending, settings.testMode)
     /** True while nightly maintenance runs; taps are refused so none can start in the middle of it. */
     private var maintenanceHold = false
     /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
@@ -457,6 +468,8 @@ class MainActivity : FragmentActivity() {
 
         prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         ColorHistory.init(prefs)
+        sessionUnprovenState = prefs.getBoolean(SESSION_UNPROVEN_KEY, false)
+        sessionRefreshPendingState = prefs.getBoolean(SESSION_REFRESH_PENDING_KEY, false)
         // A fresh process logs in to SumUp afresh, which is all an owed restart was for.
         if (!processStarted) {
             processStarted = true
@@ -1005,6 +1018,7 @@ class MainActivity : FragmentActivity() {
                     onShowCustomAmountScreen = { showCustomAmountScreen = it },
                     reinitSumUp = ::reinitSumUp,
                     maintenanceReason = maintenanceReason,
+                    sessionBlocked = sessionBlocked,
                     onOfflineSettingsClick = ::onOfflineSettingsClick,
                     isScreensaverActive = isScreensaverActive,
                     onResetScreensaver = ::resetScreensaver,
@@ -1523,7 +1537,8 @@ class MainActivity : FragmentActivity() {
                 maintenanceActive = maintenanceHold || maintenanceReason != null || reinitMutex.isLocked,
                 paymentOpen = paymentBusy() || showThankYou,
             ),
-            idleMs = System.currentTimeMillis() - lastInteractionTime
+            idleMs = System.currentTimeMillis() - lastInteractionTime,
+            blocked = sessionBlocked
         )
         // Touches in SumUp's screens and the Wi-Fi panel don't reach the idle clock.
         if (!due || loginInFlight || isConnectingCardReader || isReconnectingWifi) return
@@ -4504,6 +4519,7 @@ fun AppUI(
     onShowCustomAmountScreen: (Boolean) -> Unit,
     reinitSumUp: () -> Unit,
     maintenanceReason: MaintenanceReason?,
+    sessionBlocked: Boolean,
     onOfflineSettingsClick: () -> Unit,
     isScreensaverActive: Boolean,
     onResetScreensaver: () -> Unit,
@@ -4715,6 +4731,9 @@ fun AppUI(
             settings = settings,
             versionLabel = "v$currentVersionLabel"
         )
+    } else if (sessionBlocked && !isScreensaverActive) {
+        // Every payment would fail until the owed restart happens.
+        MaintenanceScreen(settings = settings)
     } else if (showCustomAmountScreen) {
         CustomAmountNumpadScreen(
             amount = customAmountInput,
