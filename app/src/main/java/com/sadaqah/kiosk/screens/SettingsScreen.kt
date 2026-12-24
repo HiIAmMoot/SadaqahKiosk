@@ -45,6 +45,7 @@ import com.sadaqah.kiosk.components.ColorSettingRow
 import com.sadaqah.kiosk.components.SettingsSection
 import com.sadaqah.kiosk.screens.ScreensaverStyle
 import com.sadaqah.kiosk.settingsio.ImportResult
+import com.sadaqah.kiosk.settingsio.ReportingImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -736,7 +737,11 @@ fun SettingsScreen(
                         }
                         when (result) {
                             is ImportResult.Success -> {
-                                Toast.makeText(context, strings.settingsImportedSuccessfully, Toast.LENGTH_SHORT).show()
+                                if (result.reporting == ReportingImport.NOT_STORED) {
+                                    Toast.makeText(context, strings.importDestinationNotStored, Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(context, strings.settingsImportedSuccessfully, Toast.LENGTH_SHORT).show()
+                                }
                                 importPassword = ""
                                 onRefresh()
                                 showImportDialog = false

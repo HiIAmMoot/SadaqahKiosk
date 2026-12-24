@@ -61,6 +61,7 @@ import com.sadaqah.kiosk.donations.DonationHistory
 import com.sadaqah.kiosk.recovery.*
 import com.sadaqah.kiosk.screens.*
 import com.sadaqah.kiosk.settingsio.ImportResult
+import com.sadaqah.kiosk.settingsio.ReportingImport
 import com.sadaqah.kiosk.settingsio.SettingsExportFile
 import com.sadaqah.kiosk.telemetry.*
 import com.sadaqah.kiosk.update.FirstFrameStartup
@@ -2972,34 +2973,23 @@ class MainActivity : FragmentActivity() {
         settings = settings.copy(logoUri = logo?.uri)
         saveSettings(settings)
 
-        // Distinguishes "the payload carried no destination" (an ordinary,
-        // non-fatal applied result) from "the payload carried one and the
-        // Keystore refused it" -- TelemetryCredentials.save's clear()-on-failure
-        // path leaves isConfigured() false in both cases, but sends the operator
-        // to re-take the export only for the first, which cannot help the
-        // second. There is no signal threaded out of importSettings for this,
-        // so it is re-derived here: TelemetryUrl.check is pure and re-running it
-        // costs nothing, and a URL that validates cleanly on its own but still
-        // isn't configured cannot be a validation failure -- save() only fails
-        // past that point if the store write itself did.
         val destinationConfigured = telemetryCredentials.isConfigured()
-        val importedSecrets = (imported as? ImportResult.Success)?.secrets
-        val importedTelemetryUrl = importedSecrets?.get(SettingsExportFile.KEY_TELEMETRY_URL)
-        val importedTelemetryKey = importedSecrets?.get(SettingsExportFile.KEY_TELEMETRY_KEY)
-        val credentialStoreFailed = !destinationConfigured &&
-            !importedTelemetryUrl.isNullOrBlank() && !importedTelemetryKey.isNullOrBlank() &&
-            TelemetryUrl.check(importedTelemetryUrl) is UrlVerdict.Valid
-        if (credentialStoreFailed) {
-            // Real on a freshly reset tablet where the Keystore is not yet
-            // usable (spec's failure table). Fatal like every other apply-time
-            // failure: the settings write above is not rolled back -- undoing a
-            // successful import would be worse than an accurately reported
-            // failure -- but the operator must not be told to re-export, since
-            // the export was never the problem.
+        val reporting = (imported as? ImportResult.Success)?.reporting ?: ReportingImport.NOT_IN_FILE
+        if (reporting == ReportingImport.NOT_STORED) {
+            // Either the Keystore refused it (real on a freshly reset tablet) or
+            // the URL itself is no good; only the second is fixed by taking the
+            // export again, so they are named apart. The settings write above is
+            // not rolled back: an accurately reported failure is better.
+            val url = (imported as ImportResult.Success).secrets[SettingsExportFile.KEY_TELEMETRY_URL].orEmpty()
             writeProvisioningResult(
                 ProvisioningResult(
                     runId = runId, status = ProvisioningResult.FAILED, at = now,
-                    appVersion = BuildConfig.VERSION_NAME, reason = "credential_store_failed"
+                    appVersion = BuildConfig.VERSION_NAME,
+                    reason = if (TelemetryUrl.check(url) is UrlVerdict.Valid) {
+                        "credential_store_failed"
+                    } else {
+                        "destination_rejected"
+                    }
                 )
             )
             return
@@ -3014,6 +3004,7 @@ class MainActivity : FragmentActivity() {
                 kioskName = settings.kioskName.orEmpty(),
                 affiliateKeyRestored = credentialsOk && affiliateKey.isNotBlank(),
                 destinationConfigured = destinationConfigured,
+                destinationRestoredFromPayload = reporting == ReportingImport.STORED,
                 logoApplied = logo != null,
                 logoDecodable = logo?.decodable == true
             )
@@ -3234,16 +3225,16 @@ class MainActivity : FragmentActivity() {
         // directly, so an imported URL faces exactly the same validation an
         // operator-typed one does. A file carrying a destination this build
         // rejects leaves the previous one in place rather than half-applying.
-        val importedUrl = result.secrets[SettingsExportFile.KEY_TELEMETRY_URL]
-        val importedKey = result.secrets[SettingsExportFile.KEY_TELEMETRY_KEY]
-        if (!importedUrl.isNullOrBlank() && !importedKey.isNullOrBlank()) {
-            when (val verdict = saveTelemetryDestination(importedUrl, importedKey)) {
-                is UrlVerdict.Valid -> refreshAnalyticsSnapshot()
-                is UrlVerdict.Invalid ->
-                    Log.w("SettingsImport", "Imported telemetry URL rejected: ${verdict.reason}")
+        val reporting = SettingsExportFile.restoreReporting(result.secrets) { url, key ->
+            saveTelemetryDestination(url, key).also { verdict ->
+                if (verdict is UrlVerdict.Invalid) {
+                    Log.w("SettingsImport", "Imported telemetry destination not stored: ${verdict.reason}")
+                }
             }
         }
-        return result
+        // Also after a failure: a failed store clears the previous destination.
+        if (reporting != ReportingImport.NOT_IN_FILE) refreshAnalyticsSnapshot()
+        return result.copy(reporting = reporting)
     }
 
     private fun saveTelemetryDestination(url: String, key: String): UrlVerdict = try {

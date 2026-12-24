@@ -131,6 +131,7 @@ interface Strings {
     val importPassword: String
     val importPasswordRequired: String
     val importWrongPassword: String
+    val importDestinationNotStored: String
     val importSettingsOnly: String
     val importTitle: String
     val importMessage: String
@@ -430,6 +431,7 @@ object DutchStrings : Strings {
     override val importPassword = "Importwachtwoord"
     override val importPasswordRequired = "Dit bestand is beveiligd met een wachtwoord. Voer het wachtwoord in om te importeren."
     override val importWrongPassword = "Onjuist wachtwoord"
+    override val importDestinationNotStored = "Instellingen geïmporteerd, maar de rapportagebestemming is niet opgeslagen"
     override val importSettingsOnly = "Alleen instellingen importeren"
     override val importTitle = "Instellingen Importeren"
     override val importMessage = "Plak uw geëxporteerde instellingen JSON:"
@@ -721,6 +723,7 @@ object EnglishStrings : Strings {
     override val importPassword = "Import password"
     override val importPasswordRequired = "This file is password protected. Enter its password to import."
     override val importWrongPassword = "Wrong password"
+    override val importDestinationNotStored = "Settings imported, but the reporting destination was not saved"
     override val importSettingsOnly = "Import settings only"
     override val importTitle = "Import Settings"
     override val importMessage = "Paste your exported settings JSON:"
@@ -926,6 +929,7 @@ object GermanStrings : Strings {
     override val importPassword = "Import-Passwort"
     override val importPasswordRequired = "Diese Datei ist passwortgeschützt. Geben Sie das Passwort ein, um zu importieren."
     override val importWrongPassword = "Falsches Passwort"
+    override val importDestinationNotStored = "Einstellungen importiert, aber das Berichtsziel wurde nicht gespeichert"
     override val importSettingsOnly = "Nur Einstellungen importieren"
     override val importTitle = "Einstellungen Importieren"
     override val importMessage = "Exportierte JSON-Einstellungen einfügen:"
@@ -1217,6 +1221,7 @@ object FrenchStrings : Strings {
     override val importPassword = "Mot de passe d'importation"
     override val importPasswordRequired = "Ce fichier est protégé par un mot de passe. Saisissez-le pour importer."
     override val importWrongPassword = "Mot de passe incorrect"
+    override val importDestinationNotStored = "Paramètres importés, mais la destination des rapports n'a pas été enregistrée"
     override val importSettingsOnly = "Importer uniquement les paramètres"
     override val importTitle = "Importer Paramètres"
     override val importMessage = "Coller votre JSON de paramètres exportés:"
@@ -1508,6 +1513,7 @@ object SpanishStrings : Strings {
     override val importPassword = "Contraseña de importación"
     override val importPasswordRequired = "Este archivo está protegido con contraseña. Introdúzcala para importar."
     override val importWrongPassword = "Contraseña incorrecta"
+    override val importDestinationNotStored = "Ajustes importados, pero no se guardó el destino de los informes"
     override val importSettingsOnly = "Importar solo ajustes"
     override val importTitle = "Importar Configuración"
     override val importMessage = "Pega tu JSON de configuración exportado:"
@@ -1799,6 +1805,7 @@ object ItalianStrings : Strings {
     override val importPassword = "Password di importazione"
     override val importPasswordRequired = "Questo file è protetto da password. Inseriscila per importare."
     override val importWrongPassword = "Password errata"
+    override val importDestinationNotStored = "Impostazioni importate, ma la destinazione dei report non è stata salvata"
     override val importSettingsOnly = "Importa solo impostazioni"
     override val importTitle = "Importa impostazioni"
     override val importMessage = "Incolla il JSON delle impostazioni esportate:"
@@ -2090,6 +2097,7 @@ object TurkishStrings : Strings {
     override val importPassword = "İçe aktarma parolası"
     override val importPasswordRequired = "Bu dosya parola korumalı. İçe aktarmak için parolayı girin."
     override val importWrongPassword = "Yanlış parola"
+    override val importDestinationNotStored = "Ayarlar içe aktarıldı, ancak raporlama hedefi kaydedilmedi"
     override val importSettingsOnly = "Yalnızca ayarları içe aktar"
     override val importTitle = "Ayarları İçe Aktar"
     override val importMessage = "Dışa aktarılan JSON ayarlarını yapıştırın:"
@@ -2381,6 +2389,7 @@ object ArabicStrings : Strings {
     override val importPassword = "كلمة مرور الاستيراد"
     override val importPasswordRequired = "هذا الملف محمي بكلمة مرور. أدخل كلمة المرور للاستيراد."
     override val importWrongPassword = "كلمة المرور غير صحيحة"
+    override val importDestinationNotStored = "تم استيراد الإعدادات، لكن لم يتم حفظ وجهة التقارير"
     override val importSettingsOnly = "استيراد الإعدادات فقط"
     override val importTitle = "استيراد الإعدادات"
     override val importMessage = "الصق JSON الإعدادات المصدرة:"

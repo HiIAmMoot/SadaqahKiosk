@@ -1,6 +1,7 @@
 package com.sadaqah.kiosk.settingsio
 
 import com.sadaqah.kiosk.model.Settings
+import com.sadaqah.kiosk.telemetry.UrlVerdict
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -225,5 +226,63 @@ class SettingsExportFileTest {
     fun secretsPresentButNotJsonObject_returnsMalformedNotSuccess() {
         val json = """{"settings":{"kioskName":"Test","currency":"GBP","language":"en"},"secrets":"corrupted"}"""
         assertEquals(ImportResult.Malformed, SettingsExportFile.parse(json, null))
+    }
+
+    // ── Values that would crash or misbehave after import ────────────────────
+
+    @Test
+    fun anExplicitNullInARequiredFieldIsMalformed() {
+        val json = """{"settings":{"kioskCode":null}}"""
+        assertEquals(ImportResult.Malformed, SettingsExportFile.parse(json, null))
+        assertEquals(ImportResult.Malformed, SettingsExportFile.parseSettingsOnly(json))
+    }
+
+    @Test
+    fun anExplicitNullInAnOptionalFieldIsAccepted() {
+        success(SettingsExportFile.parse("""{"settings":{"kioskName":null,"logoUri":null}}""", null))
+    }
+
+    @Test
+    fun aNumberOutsideItsRangeIsMalformed() {
+        listOf(
+            "\"screensaverIdleTimeoutSec\":0",
+            "\"thankYouDurationSec\":-1",
+            "\"patternAlpha\":2.0",
+            "\"maxConsecutiveFailures\":0",
+            "\"restartCooldownSec\":-5",
+            "\"autoUpdateGraceDays\":91"
+        ).forEach { field ->
+            assertEquals(field, ImportResult.Malformed, SettingsExportFile.parse("""{"settings":{$field}}""", null))
+        }
+    }
+
+    // ── Restoring the reporting destination ──────────────────────────────────
+
+    private val reporting = mapOf(
+        SettingsExportFile.KEY_TELEMETRY_URL to "https://a.supabase.co",
+        SettingsExportFile.KEY_TELEMETRY_KEY to "key"
+    )
+
+    @Test
+    fun aFileWithoutADestinationSavesNothing() {
+        var saved = false
+        val outcome = SettingsExportFile.restoreReporting(emptyMap()) { _, _ ->
+            saved = true
+            UrlVerdict.Valid("")
+        }
+        assertEquals(ReportingImport.NOT_IN_FILE, outcome)
+        assertFalse(saved)
+    }
+
+    @Test
+    fun aStoredDestinationIsReportedAsStored() {
+        val outcome = SettingsExportFile.restoreReporting(reporting) { url, _ -> UrlVerdict.Valid(url) }
+        assertEquals(ReportingImport.STORED, outcome)
+    }
+
+    @Test
+    fun aDestinationTheDeviceCouldNotStoreIsReported() {
+        val outcome = SettingsExportFile.restoreReporting(reporting) { _, _ -> UrlVerdict.Invalid("no") }
+        assertEquals(ReportingImport.NOT_STORED, outcome)
     }
 }
