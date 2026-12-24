@@ -384,7 +384,18 @@ class MainActivity : FragmentActivity() {
         }
     var showCustomAmountScreen by mutableStateOf(false)
     var customAmountInput by mutableStateOf("")
-    var isScreensaverActive by mutableStateOf(false)
+    private var screensaverState by mutableStateOf(false)
+    var isScreensaverActive: Boolean
+        get() = screensaverState
+        set(value) {
+            if (screensaverState && !value) screensaverEndedAt = SystemClock.elapsedRealtime()
+            screensaverState = value
+        }
+
+    // For SumUp diagnostics, all elapsedRealtime; 0 = not in this process.
+    private var screensaverEndedAt = 0L
+    private var readerPreparedAt = 0L
+    private var bluetoothCycledAt = 0L
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
@@ -1245,14 +1256,20 @@ class MainActivity : FragmentActivity() {
                     // Not SumUp's message: it comes in SumUp's own language. It is in the log.
                     Toast.makeText(this, strings.logInFailed, Toast.LENGTH_LONG).show()
                     val result = restartManager.recordReinitFailure()
+                    val snapshot = sumUpSnapshot(data)
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                     reportRestart(
                         result,
                         DiagnosticKind.SUMUP_REINIT_FAILED,
                         {
-                            DiagnosticEvents.sumUpFailureDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
-                                closedBy = closedBy
+                            withSumUp(
+                                DiagnosticEvents.sumUpFailureDetail(
+                                    errorCode,
+                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                                    closedBy = closedBy
+                                ),
+                                snapshot,
+                                sumUpMessage
                             )
                         },
                         "reinit_failures"
@@ -1292,14 +1309,20 @@ class MainActivity : FragmentActivity() {
                         this, cardReaderFailureMessage(errorMessage, errorCode, strings), Toast.LENGTH_LONG
                     ).show()
                     val result = restartManager.recordCardReaderFailure()
+                    val snapshot = sumUpSnapshot(data)
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                     reportRestart(
                         result,
                         DiagnosticKind.CARD_READER_CONNECT_FAILED,
                         {
-                            DiagnosticEvents.sumUpFailureDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
-                                closedBy = closedBy
+                            withSumUp(
+                                DiagnosticEvents.sumUpFailureDetail(
+                                    errorCode,
+                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                                    closedBy = closedBy
+                                ),
+                                snapshot,
+                                sumUpMessage
                             )
                         },
                         "card_reader_failures"
@@ -1343,7 +1366,7 @@ class MainActivity : FragmentActivity() {
                     // trail to check against SumUp's dashboard.
                     if (errorCode == SumUpAPI.Response.ResultCode.ERROR_UNKNOWN_TRANSACTION_STATUS) {
                         pendingCheckouts.peek()?.let {
-                            reportCheckout(DiagnosticKind.CHECKOUT_STATUS_UNKNOWN, it)
+                            reportCheckout(DiagnosticKind.CHECKOUT_STATUS_UNKNOWN, it, data)
                         }
                     }
                     pendingCheckouts.discard()
@@ -1365,15 +1388,21 @@ class MainActivity : FragmentActivity() {
                         SumUpAPI.isCardReaderConnected()
                     } catch (t: Throwable) { false }
                     if (!readerPresent) {
+                        val snapshot = sumUpSnapshot(data, phase = "checkout")
+                        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                         reportDiagnostic(DiagnosticKind.CHECKOUT_NO_READER, detail = {
-                            DiagnosticEvents.checkoutNoReaderDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
+                            withSumUp(
+                                DiagnosticEvents.checkoutNoReaderDetail(
+                                    errorCode,
+                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
+                                ),
+                                snapshot,
+                                sumUpMessage
                             )
                         })
                     }
                     if (isLoggedIn && SessionRecovery.onCheckoutFailure(errorCode, sdkReportsLoggedIn())) {
-                        recoverLostSession(errorCode, errorMessage)
+                        recoverLostSession(errorCode, errorMessage, data)
                     }
                 }
             }
@@ -1392,8 +1421,10 @@ class MainActivity : FragmentActivity() {
      * fresh one. A silent login is only the fallback when a restart is refused. The failed
      * donation is not replayed.
      */
-    private fun recoverLostSession(errorCode: Int, errorMessage: String) {
+    private fun recoverLostSession(errorCode: Int, errorMessage: String, data: Intent?) {
         Log.w("SumUpLogin", "Session lost during checkout (code $errorCode)")
+        val snapshot = sumUpSnapshot(data, phase = "checkout")
+        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
         dropPendingPayment()
         isLoggedIn = false
         sessionUnproven = true
@@ -1405,10 +1436,14 @@ class MainActivity : FragmentActivity() {
             restart ?: RestartResult.BELOW_THRESHOLD,
             DiagnosticKind.SUMUP_REINIT_FAILED,
             {
-                DiagnosticEvents.sumUpFailureDetail(
-                    errorCode,
-                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
-                    closedBy = null
+                withSumUp(
+                    DiagnosticEvents.sumUpFailureDetail(
+                        errorCode,
+                        DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                        closedBy = null
+                    ),
+                    snapshot,
+                    sumUpMessage
                 )
             },
             "session_lost"
@@ -1446,8 +1481,13 @@ class MainActivity : FragmentActivity() {
         if (!expired) return false
         Log.w("SumUpLogin", "SumUp says it is logged out \u2014 logging in again")
         val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
+        val snapshot = sumUpSnapshot()
         reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
-            DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt)
+            withSumUp(
+                DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt),
+                snapshot,
+                message = null
+            )
         })
         isLoggedIn = false
         autoLoginPending = true
@@ -1571,14 +1611,19 @@ class MainActivity : FragmentActivity() {
     /** A login result counts its own failure; a login that never answered is counted here. */
     private fun countSilentLoginTimeout() {
         val result = restartManager.recordReinitFailure()
+        val snapshot = sumUpSnapshot()
         reportRestart(
             result,
             DiagnosticKind.SUMUP_REINIT_FAILED,
             {
-                DiagnosticEvents.sumUpFailureDetail(
-                    DiagnosticEvents.SUMUP_CODE_NO_RESULT,
-                    DiagnosticEvents.classifySumUpResult(DiagnosticEvents.SUMUP_CODE_NO_RESULT, null),
-                    closedBy = "login_watchdog"
+                withSumUp(
+                    DiagnosticEvents.sumUpFailureDetail(
+                        DiagnosticEvents.SUMUP_CODE_NO_RESULT,
+                        DiagnosticEvents.classifySumUpResult(DiagnosticEvents.SUMUP_CODE_NO_RESULT, null),
+                        closedBy = "login_watchdog"
+                    ),
+                    snapshot,
+                    message = null
                 )
             },
             "reinit_failures"
@@ -1587,13 +1632,48 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * @notice Writes SumUp's own result text to logcat so a bench session can see
-     *  what SumUp said behind a diagnostic cause.
-     * @dev Logcat only, by design: this text can name a transaction, and the
-     *  donor disclosure promises no transaction identifier leaves the tablet.
-     *  It must never be passed to a diagnostic row or any telemetry payload;
-     *  those carry only the closed [SumUpFailureCause] set. Logs the raw extra,
-     *  not the "Unknown error" fallback, so a missing message reads as null.
+     * The kiosk's state for a SumUp diagnostic, read on the main thread at the moment of the
+     * failure. Every read is guarded: a diagnostic must not break the path it reports.
+     */
+    private fun sumUpSnapshot(result: Intent? = null, phase: String? = null): SumUpContext {
+        fun <T> read(value: () -> T?): T? = try { value() } catch (t: Throwable) { null }
+        val now = SystemClock.elapsedRealtime()
+        fun since(at: Long) = DiagnosticEvents.secondsSince(at, now)
+        return SumUpContext(
+            sdkLoggedIn = read { SumUpAPI.isLoggedIn() },
+            readerConnected = read { SumUpAPI.isCardReaderConnected() },
+            btOn = read { bluetoothAdapter()?.isEnabled },
+            netValidated = read { isOnlineNow() },
+            appPhase = read {
+                phase ?: DiagnosticEvents.appPhase(
+                    checkoutOpen, maintenanceReason?.name, isEditingSettings, isScreensaverActive
+                )
+            },
+            sinceLoginS = read {
+                DiagnosticEvents.secondsSince(prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L), System.currentTimeMillis())
+            },
+            sincePrepareS = since(readerPreparedAt),
+            sinceBtCycleS = since(bluetoothCycledAt),
+            sinceScreensaverS = since(screensaverEndedAt),
+            uptimeS = read { (now - android.os.Process.getStartElapsedRealtime()) / 1000 },
+            restartCount = read { restartManager.restartCount },
+            resultExtras = read { result?.extras?.keySet()?.sorted() }
+        )
+    }
+
+    /** See [DiagnosticEvents.withSumUp]. Falls back to the bare detail if that fails. */
+    private fun withSumUp(detail: String, context: SumUpContext, message: String?): String = try {
+        DiagnosticEvents.withSumUp(detail, context, message, affiliateKey.ifBlank { CrashContext.affiliateKey })
+    } catch (t: Throwable) {
+        detail
+    }
+
+    /**
+     * @notice Writes SumUp's own result text to logcat, so a bench session can see
+     *  it in full. Diagnostics carry it capped and with the key blanked, see
+     *  [DiagnosticEvents.INCLUDE_SUMUP_TEXT].
+     * @dev Logs the raw extra, not the "Unknown error" fallback, so a missing
+     *  message reads as null.
      */
     private fun logSumUpFailure(tag: String, what: String, code: Int, data: Intent?) {
         Log.e(tag, "$what - Code: $code, SumUp message: ${data?.getStringExtra(SumUpAPI.Response.MESSAGE)}")
@@ -1936,6 +2016,7 @@ class MainActivity : FragmentActivity() {
                 delay(200L)
             }
             Log.d("BluetoothCycle", "Cycle complete — adapter ON: $isBluetoothEnabled")
+            bluetoothCycledAt = SystemClock.elapsedRealtime()
             // The settle pause starts here, after the last preparation of the reader.
             if (isBluetoothEnabled) {
                 delay(PaymentGate.RADIO_GRACE_MS)
@@ -2088,8 +2169,9 @@ class MainActivity : FragmentActivity() {
             delay(10 * 60 * 1000L)
             if (isConnectingCardReader) {
                 Log.d("SumUpReader", "Card reader page timed out after 10 min — closing")
+                val snapshot = sumUpSnapshot()
                 reportDiagnostic(DiagnosticKind.CARD_READER_PAGE_TIMEOUT, detail = {
-                    DiagnosticEvents.pageTimeoutDetail()
+                    withSumUp(DiagnosticEvents.pageTimeoutDetail(), snapshot, message = null)
                 })
                 syntheticCloseReader = "pairing_timeout"
                 finishActivity(2)
@@ -2405,9 +2487,11 @@ class MainActivity : FragmentActivity() {
     }
 
     /** A checkout whose money may have moved without a donation record. */
-    private fun reportCheckout(kind: DiagnosticKind, checkout: PendingCheckout) {
+    private fun reportCheckout(kind: DiagnosticKind, checkout: PendingCheckout, data: Intent? = null) {
         Log.w("SumUpPayment", "${kind.wire}: ${checkout.id}, ${checkout.amountPlain} ${checkout.currency}")
-        reportDiagnostic(kind, detail = { checkout.diagnosticDetail() })
+        val snapshot = sumUpSnapshot(data)
+        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
+        reportDiagnostic(kind, detail = { withSumUp(checkout.diagnosticDetail(), snapshot, sumUpMessage) })
     }
 
     private fun onCheckoutResultLost() {
@@ -2415,7 +2499,10 @@ class MainActivity : FragmentActivity() {
         // The record stays: a success that still arrives is recorded from it, and otherwise
         // the next fresh start reports and drops it.
         val checkout = pendingCheckouts.peek()
-        reportDiagnostic(DiagnosticKind.CHECKOUT_RESULT_LOST, detail = { checkout?.diagnosticDetail() })
+        val snapshot = sumUpSnapshot(phase = "checkout")
+        reportDiagnostic(DiagnosticKind.CHECKOUT_RESULT_LOST, detail = {
+            checkout?.let { withSumUp(it.diagnosticDetail(), snapshot, message = null) }
+        })
     }
 
     fun processCustomAmount(amount: String) {
@@ -3390,6 +3477,7 @@ class MainActivity : FragmentActivity() {
             )
         ) {
             SumUpAPI.prepareForCheckout()
+            readerPreparedAt = SystemClock.elapsedRealtime()
             holdPayments()
             Log.d("SumUpPayment", "Card reader prepared for checkout")
         }
