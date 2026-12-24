@@ -22,6 +22,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
 import android.util.Log
 import android.widget.Toast
@@ -171,6 +172,11 @@ class MainActivity : FragmentActivity() {
     private var manualUnpinHold = false
     /** True from the moment SumUp's checkout opens until its result arrives. */
     private var checkoutOpen = false
+    /** elapsedRealtime before which the card reader counts as settling; see [PaymentGate]. */
+    private var paymentReadyAtMs = 0L
+    /** The tapped amount waiting for the reader to settle; the UI ignores taps while set. */
+    private var pendingPaymentAmount by mutableStateOf<String?>(null)
+    private var pendingPaymentJob: Job? = null
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -309,7 +315,13 @@ class MainActivity : FragmentActivity() {
     var resetState by mutableStateOf(false)
     var mustRefresh by mutableStateOf(false)
     var showThankYou by mutableStateOf(false)
-    var maintenanceReason by mutableStateOf<MaintenanceReason?>(null)
+    private var maintenanceState by mutableStateOf<MaintenanceReason?>(null)
+    var maintenanceReason: MaintenanceReason?
+        get() = maintenanceState
+        set(value) {
+            if (value != null) dropPendingPayment() else if (maintenanceState != null) holdPayments()
+            maintenanceState = value
+        }
     var showCustomAmountScreen by mutableStateOf(false)
     var customAmountInput by mutableStateOf("")
     var isScreensaverActive by mutableStateOf(false)
@@ -743,6 +755,7 @@ class MainActivity : FragmentActivity() {
                         if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null) {
                             isScreensaverActive = true
                             Log.d("Screensaver", "Activated after idle")
+                            dropPendingPayment()
                             disconnectCardReader()
                             // The app's own definition of "nobody is using this",
                             // and it has already released the card reader on the
@@ -794,6 +807,7 @@ class MainActivity : FragmentActivity() {
                             showCustomAmountScreen = false
                             customAmountInput = ""
                             isEditingSettings = false
+                            if (onSettingsStack) holdPayments()
                             isPickingColor = false
                             showSetupStatus = false
                             setupStatusFromOffline = false
@@ -839,6 +853,7 @@ class MainActivity : FragmentActivity() {
                     },
                     connectCardReader = { connectCardReader() },
                     makePayment = { amount -> makePayment(amount) },
+                    pendingPaymentAmount = pendingPaymentAmount,
                     settings = settings,
                     onSettingsChange = { onSettingsChange(it) },
                     openColorPicker = { label -> openColorPicker(label) },
@@ -1502,6 +1517,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun activateScreensaver() {
+        dropPendingPayment()
         isEditingSettings = false
         // The key screen holds a half-typed key; don't reopen it with the next settings visit.
         showAffiliateKeySettings = false
@@ -1828,6 +1844,7 @@ class MainActivity : FragmentActivity() {
                 // settings tree above the NoInternet branch, so this open is
                 // non-destructive and exiting settings lands back on
                 // NoInternetScreen until the network is restored.
+                dropPendingPayment()
                 isEditingSettings = true
                 showSetupStatus = true
                 setupStatusFromOffline = true
@@ -1840,6 +1857,7 @@ class MainActivity : FragmentActivity() {
         showSetupStatus = false
         setupStatusFromOffline = false
         isEditingSettings = false
+        holdPayments()
     }
 
     private fun cancelSilentLoginWatchdog() {
@@ -1859,6 +1877,62 @@ class MainActivity : FragmentActivity() {
         if (!isNetworkAvailable) {
             Toast.makeText(this, strings.noInternetConnection, Toast.LENGTH_LONG).show()
             Log.w("SumUpPayment", "Payment attempted with no network")
+            return
+        }
+
+        val now = SystemClock.elapsedRealtime()
+        when (PaymentGate.decide(now, paymentReadyAtMs, isBluetoothCycling(), pendingPaymentAmount != null)) {
+            PaymentGate.Decision.StartNow -> startCheckout(amount)
+            PaymentGate.Decision.Queue -> queuePayment(amount, queuedAtMs = now)
+            PaymentGate.Decision.Ignore -> Unit
+        }
+    }
+
+    private fun isBluetoothCycling(): Boolean = bluetoothCycleJob?.isActive == true
+
+    private fun holdPayments() {
+        paymentReadyAtMs = SystemClock.elapsedRealtime() + PaymentGate.SETTLE_MS
+    }
+
+    private fun queuePayment(amount: String, queuedAtMs: Long) {
+        pendingPaymentAmount = amount
+        Log.d("SumUpPayment", "Payment held until the card reader has settled")
+        pendingPaymentJob = lifecycleScope.launch {
+            var now: Long
+            do {
+                delay(PaymentGate.POLL_MS)
+                if (!isNetworkAvailable || !isLoggedIn || maintenanceReason != null) {
+                    Log.w("SumUpPayment", "Held payment dropped \u2014 kiosk offline, logged out or in maintenance")
+                    clearPendingPayment()
+                    return@launch
+                }
+                now = SystemClock.elapsedRealtime()
+            } while (!PaymentGate.readyToStart(now, paymentReadyAtMs, isBluetoothCycling(), queuedAtMs))
+            if (!PaymentGate.isSettled(now, paymentReadyAtMs, isBluetoothCycling())) {
+                Log.w("SumUpPayment", "Not settled after ${now - queuedAtMs}ms \u2014 starting the payment anyway")
+            }
+            clearPendingPayment()
+            startCheckout(amount)
+        }
+    }
+
+    private fun dropPendingPayment() {
+        pendingPaymentJob?.cancel()
+        clearPendingPayment()
+    }
+
+    private fun clearPendingPayment() {
+        pendingPaymentJob = null
+        if (pendingPaymentAmount == null) return
+        pendingPaymentAmount = null
+        // A custom amount keeps its numpad open while it is held.
+        showCustomAmountScreen = false
+        customAmountInput = ""
+    }
+
+    private fun startCheckout(amount: String) {
+        if (checkoutOpen) {
+            Log.w("SumUpPayment", "Checkout already open \u2014 not starting another")
             return
         }
 
@@ -1907,8 +1981,11 @@ class MainActivity : FragmentActivity() {
             }
             else -> {
                 makePayment(amount)
-                showCustomAmountScreen = false
-                customAmountInput = ""
+                // Held: the numpad stays, showing progress, until the checkout starts.
+                if (pendingPaymentAmount == null) {
+                    showCustomAmountScreen = false
+                    customAmountInput = ""
+                }
             }
         }
     }
@@ -2831,6 +2908,7 @@ class MainActivity : FragmentActivity() {
             // still-present operator is looking at.
             disclosureView = null
             disclosurePendingUrl = null
+            holdPayments()
             prepareCardReader()
         }
     }
@@ -2838,6 +2916,7 @@ class MainActivity : FragmentActivity() {
     fun prepareCardReader() {
         if (!settings.testMode && isLoggedIn && !isCardReaderConnected && isNetworkAvailable) {
             SumUpAPI.prepareForCheckout()
+            holdPayments()
             Log.d("SumUpPayment", "Card reader prepared for checkout")
         }
     }
@@ -2977,6 +3056,7 @@ class MainActivity : FragmentActivity() {
         val wasEditing = isEditingSettings
         isEditingSettings = !isEditingSettings
         resetState = false
+        if (wasEditing) holdPayments() else dropPendingPayment()
         if (wasEditing && isLoggedIn && isCardReaderConnected) {
             prepareCardReader()
         }
@@ -3728,6 +3808,7 @@ fun AppUI(
     authenticate: (String) -> Unit,
     connectCardReader: () -> Unit,
     makePayment: (String) -> Unit,
+    pendingPaymentAmount: String?,
     settings: Settings,
     onSettingsChange: (Settings) -> Unit,
     openColorPicker: (String) -> Unit,
@@ -3962,6 +4043,7 @@ fun AppUI(
             amount = customAmountInput,
             onAmountChange = onCustomAmountChange,
             onConfirm = { onCustomAmountSubmit(customAmountInput) },
+            paymentPending = pendingPaymentAmount != null,
             onCancel = {
                 onShowCustomAmountScreen(false)
                 onCustomAmountChange("")
@@ -3991,6 +4073,7 @@ fun AppUI(
         )
     } else {
         DonationGridScreen(
+            pendingAmount = pendingPaymentAmount,
             onAmountSelected = { amount ->
                 onResetScreensaver()
                 makePayment(amount)

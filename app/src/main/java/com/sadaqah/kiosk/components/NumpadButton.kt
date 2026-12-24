@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -20,7 +21,8 @@ fun NumpadButton(
     onClick: () -> Unit,
     settings: Settings,
     isSpecial: Boolean = false,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    busy: Boolean = false
 ) {
     // Special buttons (⌫, ✓) use inverted colors
     val buttonColor = if (isSpecial) {
@@ -47,11 +49,19 @@ fun NumpadButton(
         modifier = Modifier
             .size(responsiveDp(140.dp))
     ) {
-        Text(
-            text = text,
-            color = if (enabled) textColor else textColor.copy(alpha = 0.3f),
-            fontSize = responsiveSp(50.0),
-            fontWeight = FontWeight.Bold
-        )
+        if (busy) {
+            CircularProgressIndicator(
+                color = textColor,
+                strokeWidth = responsiveDp(4.dp),
+                modifier = Modifier.size(responsiveDp(48.dp))
+            )
+        } else {
+            Text(
+                text = text,
+                color = if (enabled) textColor else textColor.copy(alpha = 0.3f),
+                fontSize = responsiveSp(50.0),
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }

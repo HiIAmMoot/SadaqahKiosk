@@ -42,6 +42,8 @@ fun DonationGridScreen(
     versionLabel: String = "",
     updateAvailable: Boolean = false,
     onUpdateBadgeTap: () -> Unit = {},
+    // A tapped amount waiting to start; every tap is ignored meanwhile.
+    pendingAmount: String? = null,
     // Device tests use this callback to verify the real heading's line breaks.
     onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
@@ -49,6 +51,7 @@ fun DonationGridScreen(
     val columns = donationGridColumns()
     val strings = rememberStrings()
     val currencySymbol = getCurrencySymbol(settings.currency)
+    val idle = pendingAmount == null
 
     val backgroundColor  = Color(settings.backgroundColor)
     val patternColor     = Color(settings.patternColor)
@@ -77,7 +80,7 @@ fun DonationGridScreen(
                 .size(responsiveDp(96.dp))
         ) {
             Button(
-                onClick = onSettingsClick,
+                onClick = { if (idle) onSettingsClick() },
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(0.dp),
                 colors = ButtonDefaults.buttonColors(
@@ -103,13 +106,13 @@ fun DonationGridScreen(
                         .size(responsiveDp(18.dp))
                         .clip(RoundedCornerShape(50))
                         .background(Color(0xFFE53935))
-                        .clickable { onUpdateBadgeTap() }
+                        .clickable { if (idle) onUpdateBadgeTap() }
                 )
             }
         }
 
         IconButton(
-            onClick = onReinitSumUp,
+            onClick = { if (idle) onReinitSumUp() },
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = responsiveDp(16.dp), end = responsiveDp(8.dp))
@@ -151,7 +154,8 @@ Column(
                 items(amounts.size) { index ->
                     DonationButton(
                         amount = amounts[index],
-                        onClick = { onAmountSelected(amounts[index]) },
+                        onClick = { if (idle) onAmountSelected(amounts[index]) },
+                        busy = amounts[index] == pendingAmount,
                         buttonColor = buttonColor,
                         buttonBorderColor = buttonBorderColor,
                         currencySymbol = currencySymbol
@@ -160,7 +164,7 @@ Column(
 
                 item {
                     CustomAmountButton(
-                        onClick = { onShowCustomAmountScreen(true) },
+                        onClick = { if (idle) onShowCustomAmountScreen(true) },
                         buttonColor = buttonColor,
                         buttonBorderColor = buttonBorderColor
                     )
@@ -221,7 +225,8 @@ fun DonationButton(
     onClick: () -> Unit,
     buttonColor: Color,
     buttonBorderColor: Color,
-    currencySymbol: String
+    currencySymbol: String,
+    busy: Boolean = false
 ) {
     Button(
         onClick = onClick,
@@ -232,7 +237,18 @@ fun DonationButton(
             .fillMaxWidth()
             .height(responsiveDp(123.dp))
     ) {
-        Text("$currencySymbol$amount", fontSize = responsiveSp(50.0), fontWeight = FontWeight.Bold, color = buttonBorderColor)
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text("$currencySymbol$amount", fontSize = responsiveSp(50.0), fontWeight = FontWeight.Bold, color = buttonBorderColor)
+            if (busy) {
+                CircularProgressIndicator(
+                    color = buttonBorderColor,
+                    strokeWidth = responsiveDp(3.dp),
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(responsiveDp(24.dp))
+                )
+            }
+        }
     }
 }
 
