@@ -801,6 +801,7 @@ class MainActivity : FragmentActivity() {
                         if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null && !checkoutOpen) {
                             isScreensaverActive = true
                             updateConfirmTag = null
+                            discardCustomAmount()
                             Log.d("Screensaver", "Activated after idle")
                             dropPendingPayment()
                             disconnectCardReader()
@@ -1684,6 +1685,13 @@ class MainActivity : FragmentActivity() {
         stopAppPinning()
     }
 
+    /** A half-typed amount belongs to a donor who has walked away. The numpad
+     *  also draws in front of the screensaver, so it has to close with it. */
+    private fun discardCustomAmount() {
+        showCustomAmountScreen = false
+        customAmountInput = ""
+    }
+
     fun activateScreensaver() {
         dropPendingPayment()
         isEditingSettings = false
@@ -1696,6 +1704,7 @@ class MainActivity : FragmentActivity() {
         disclosurePendingUrl = null
         isScreensaverActive = true
         updateConfirmTag = null
+        discardCustomAmount()
         if (isConnectingCardReader) syntheticCloseReader = "screensaver"
         finishActivity(2)
         disconnectCardReader()
