@@ -80,11 +80,15 @@ private fun parseRelease(o: com.google.gson.JsonObject): ReleaseInfo? {
     return ReleaseInfo(
         tag = tag,
         version = version,
-        name = o.get("name")?.asString ?: tag,
-        body = o.get("body")?.asString.orEmpty(),
+        name = o.text("name") ?: tag,
+        body = o.text("body").orEmpty(),
         publishedAtIso = o.get("published_at")?.asString.orEmpty(),
         apkUrl = apkUrl,
         apkSizeBytes = apkSize,
         isPreview = version.isPreview || flaggedPreRelease
     )
 }
+
+/** The string at [key], or null if it is absent or JSON null. */
+private fun com.google.gson.JsonObject.text(key: String): String? =
+    get(key)?.takeUnless { it.isJsonNull }?.asString

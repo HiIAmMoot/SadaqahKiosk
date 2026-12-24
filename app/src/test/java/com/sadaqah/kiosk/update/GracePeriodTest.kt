@@ -57,4 +57,16 @@ class GracePeriodTest {
         assertNull(parseReleases("""{"message":"API rate limit exceeded"}"""))
         assertNotNull(parseReleases("[]"))
     }
+
+    /** GitHub sends null for a release published without a title or notes. */
+    @Test
+    fun aReleaseWithoutNotesOrTitleIsStillRead() {
+        val releases = parseReleases(
+            """[{"tag_name":"v2.1.1","name":null,"body":null,"published_at":"2026-12-01T00:00:00Z",
+                "assets":[{"name":"kiosk.apk","browser_download_url":"https://example.invalid/k.apk","size":1}]}]"""
+        )
+        val release = releases!!.single()
+        assertEquals("v2.1.1", release.name)
+        assertEquals("", release.body)
+    }
 }
