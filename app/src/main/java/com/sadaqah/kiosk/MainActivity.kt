@@ -88,6 +88,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -207,6 +209,9 @@ class MainActivity : FragmentActivity() {
     private var loginRetryJob: Job? = null
     private var loginInFlight = false
     private val loginBackoff = LoginBackoff()
+    /** Held by whoever is logging in again behind the maintenance screen, so two such paths
+     *  can't end each other's screen or login. */
+    private val reinitMutex = Mutex()
     private var firstFrameDone = false
     private var loginClosedForOutage = false
     /** The nightly maintenance loop (02:00-02:30). Held so there is exactly one of it
@@ -1377,10 +1382,12 @@ class MainActivity : FragmentActivity() {
         )
         if (restart == null) return
         if (restart == RestartResult.RESTART) {
-            maintenanceReason = MaintenanceReason.Reinitializing
             lifecycleScope.launch {
-                delay(SESSION_RESTART_DELAY_MS)
-                relaunchForFreshSession()
+                reinitMutex.withLock {
+                    maintenanceReason = MaintenanceReason.Reinitializing
+                    delay(SESSION_RESTART_DELAY_MS)
+                    relaunchForFreshSession()
+                }
             }
         } else {
             Log.w("SumUpLogin", "Restart refused ($restart) \u2014 logging in again instead")
@@ -1390,11 +1397,13 @@ class MainActivity : FragmentActivity() {
 
     /** A silent login behind the maintenance screen. */
     private fun reloginSilently() {
-        maintenanceReason = MaintenanceReason.Reinitializing
         lifecycleScope.launch {
-            reauthenticateSilently()
-            if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
-            if (isLoggedIn) prepareCardReader()
+            reinitMutex.withLock {
+                maintenanceReason = MaintenanceReason.Reinitializing
+                reauthenticateSilently()
+                if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+                if (isLoggedIn) prepareCardReader()
+            }
         }
     }
 
@@ -1405,14 +1414,16 @@ class MainActivity : FragmentActivity() {
             waiting = !settings.testMode && !isLoggedIn && autoLoginPending,
             // Not while someone may be working the screen, or another login is under way.
             mayRun = isNetworkAvailable && !loginInFlight && firstFrameDone && !isEditingSettings &&
-                maintenanceReason == null &&
+                maintenanceReason == null && !reinitMutex.isLocked &&
                 System.currentTimeMillis() - lastInteractionTime >= LOGIN_RETRY_IDLE_MS
         )
         if (!due) return
         Log.i("SumUpLogin", "Still logged out \u2014 trying the silent login again")
         lifecycleScope.launch {
-            silentLoginAttempt()
-            if (isLoggedIn) prepareCardReader()
+            reinitMutex.withLock {
+                if (!isLoggedIn) silentLoginAttempt()
+                if (isLoggedIn) prepareCardReader()
+            }
         }
     }
 
@@ -2346,30 +2357,34 @@ class MainActivity : FragmentActivity() {
             Log.w("SumUpDebug", "performReinit skipped \u2014 payment still open")
             return false
         }
-        maintenanceReason = MaintenanceReason.Reinitializing
+        return reinitMutex.withLock {
+            // A payment can have started while waiting for the lock.
+            if (paymentBusy()) return@withLock false
+            maintenanceReason = MaintenanceReason.Reinitializing
 
-        val outcome = reauthenticateSilently()
-        if (outcome != LoginOutcome.Success) {
-            Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
-            // The login screen takes over, so no payment can start without a session.
-            if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
-            return false
+            val outcome = reauthenticateSilently()
+            if (outcome != LoginOutcome.Success) {
+                Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
+                // The login screen takes over, so no payment can start without a session.
+                if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+                return@withLock false
+            }
+
+            // Reorder rationale: do auth FIRST while BT is still up, then tear the
+            // card reader down and power-cycle the radio. This avoids the SumUp SDK
+            // re-authing against a freshly-cycled BT stack mid-bring-up.
+            disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
+            bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
+
+            // Don't clobber a NetworkOutage state — if connectivity died mid-reinit, keep showing
+            // the offline screen instead of flashing back to the donation grid.
+            if (maintenanceReason == MaintenanceReason.Reinitializing) {
+                maintenanceReason = null
+            }
+            Log.d("SumUpDebug", "Reinit complete")
+            prepareCardReader()
+            true
         }
-
-        // Reorder rationale: do auth FIRST while BT is still up, then tear the
-        // card reader down and power-cycle the radio. This avoids the SumUp SDK
-        // re-authing against a freshly-cycled BT stack mid-bring-up.
-        disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
-        bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
-
-        // Don't clobber a NetworkOutage state — if connectivity died mid-reinit, keep showing
-        // the offline screen instead of flashing back to the donation grid.
-        if (maintenanceReason == MaintenanceReason.Reinitializing) {
-            maintenanceReason = null
-        }
-        Log.d("SumUpDebug", "Reinit complete")
-        prepareCardReader()
-        return true
     }
 
     override fun onResume() {
