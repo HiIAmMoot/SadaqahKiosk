@@ -99,6 +99,9 @@ import java.util.concurrent.Executors
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
 /** How long the screen must be untouched before the app retries a login by itself. */
 private const val LOGIN_RETRY_IDLE_MS = 60_000L
+private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
+/** Long enough for the donor to read that the payment failed. */
+private const val SESSION_RESTART_DELAY_MS = 5_000L
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 /** Hash of the destination the activation belongs to. */
 private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
@@ -185,8 +188,11 @@ class MainActivity : FragmentActivity() {
     /** The tapped amount waiting for the reader to settle; the UI ignores taps while set. */
     private var pendingPaymentAmount by mutableStateOf<String?>(null)
     private var pendingPaymentJob: Job? = null
-    /** A checkout lost the SumUp session and no payment has succeeded since; see [SessionRecovery]. */
-    private var sessionUnproven = false
+    /** A checkout lost the SumUp session and neither a payment nor a real login has succeeded
+     *  since; see [SessionRecovery]. On disk, because the repair is a process restart. */
+    private var sessionUnproven: Boolean
+        get() = prefs.getBoolean(SESSION_UNPROVEN_KEY, false)
+        set(value) = prefs.edit { putBoolean(SESSION_UNPROVEN_KEY, value) }
     /** True while nightly maintenance runs; taps are refused so none can start in the middle of it. */
     private var maintenanceHold = false
     /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
@@ -1160,6 +1166,7 @@ class MainActivity : FragmentActivity() {
                         restartManager.clearReinitFailures()
                         scheduleRestartCounterReset()
                     }
+                    sessionUnproven = SessionRecovery.staysUnproven(sessionUnproven, alreadyLoggedIn)
                     if (firstLogIn) {
                         firstLogIn = false
                         if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
@@ -1326,19 +1333,21 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Stops payments and logs in again after a checkout showed the session is gone. The
-     * failed donation is not replayed.
+     * Stops payments after a checkout showed the session is gone, and restarts the app for a
+     * fresh one. A silent login is only the fallback when a restart is refused. The failed
+     * donation is not replayed.
      */
     private fun recoverLostSession(errorCode: Int, errorMessage: String) {
-        Log.w("SumUpLogin", "Session lost during checkout (code $errorCode) \u2014 logging in again")
+        Log.w("SumUpLogin", "Session lost during checkout (code $errorCode)")
         dropPendingPayment()
         isLoggedIn = false
         sessionUnproven = true
-        // So a network restore retries the login if this attempt cannot run.
+        // So a network restore or the backoff retries the login if nothing below can.
         autoLoginPending = true
-        val result = restartManager.recordReinitFailure()
+        // Offline there is nothing to restart for yet, and no restart is counted.
+        val restart = if (isNetworkAvailable) restartManager.recordSessionRestart() else null
         reportRestart(
-            result,
+            restart ?: RestartResult.BELOW_THRESHOLD,
             DiagnosticKind.SUMUP_REINIT_FAILED,
             {
                 DiagnosticEvents.sumUpFailureDetail(
@@ -1347,10 +1356,23 @@ class MainActivity : FragmentActivity() {
                     closedBy = null
                 )
             },
-            "reinit_failures"
+            "session_lost"
         )
-        handleRestartResult(result, "reinit_failures")
-        if (!isNetworkAvailable) return
+        if (restart == null) return
+        if (restart == RestartResult.RESTART) {
+            maintenanceReason = MaintenanceReason.Reinitializing
+            lifecycleScope.launch {
+                delay(SESSION_RESTART_DELAY_MS)
+                relaunchForFreshSession()
+            }
+        } else {
+            Log.w("SumUpLogin", "Restart refused ($restart) \u2014 logging in again instead")
+            reloginSilently()
+        }
+    }
+
+    /** A silent login behind the maintenance screen. */
+    private fun reloginSilently() {
         maintenanceReason = MaintenanceReason.Reinitializing
         lifecycleScope.launch {
             reauthenticateSilently()
@@ -2049,7 +2071,7 @@ class MainActivity : FragmentActivity() {
             // Neither a restart nor the reinit below: both would cut the payment off.
             Log.w("NightlyRefresh", "Payment open \u2014 no restart or reinit tonight")
         } else if (refresh) {
-            relaunchForNightlyRefresh()
+            relaunchForFreshSession()
         } else {
             Log.d("SumUpDebug", "Scheduled reinit at 2am")
             // Guarded, unlike before: this used to sit outside any try, which
@@ -2785,11 +2807,11 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Nightly restart for a fresh SumUp session (see NightlyRefreshPolicy). Separate from
-     * [hardRestart] so it is not counted as an auto-recovery event by RestartManager.
+     * Restart for a fresh SumUp session, nightly (see NightlyRefreshPolicy) or after a checkout
+     * lost it. Separate from [hardRestart] so it is not counted again by RestartManager.
      */
-    private fun relaunchForNightlyRefresh() {
-        Log.i("NightlyRefresh", "Restarting the app for a fresh SumUp session")
+    private fun relaunchForFreshSession() {
+        Log.i("SumUpLogin", "Restarting the app for a fresh SumUp session")
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }

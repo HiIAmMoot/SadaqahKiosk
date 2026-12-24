@@ -71,6 +71,21 @@ class RestartManagerTest {
         assertEquals(1, mgr.restartCount)
     }
 
+    // ── Restart for a dead SumUp session ─────────────────────────────────────
+
+    @Test
+    fun sessionRestart_needsNoFailureCountButKeepsTheCooldownAndTheCap() {
+        val mgr = createManager()
+        assertEquals(RestartResult.RESTART, mgr.recordSessionRestart())
+        assertEquals(RestartResult.COOLDOWN_ACTIVE, mgr.recordSessionRestart())
+        repeat(2) {
+            now += 301_000L
+            assertEquals(RestartResult.RESTART, mgr.recordSessionRestart())
+        }
+        now += 301_000L
+        assertEquals(RestartResult.MAX_RESTARTS, mgr.recordSessionRestart())
+    }
+
     // ── Failure types are independent ────────────────────────────────────────
 
     @Test

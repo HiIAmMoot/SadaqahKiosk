@@ -19,6 +19,19 @@ class SessionRecoveryTest {
     }
 
     @Test
+    fun aRejectedTokenNeedsRecoveryEvenThoughTheSdkStillSaysLoggedIn() {
+        assertEquals(SumUpAPI.Response.ResultCode.ERROR_INVALID_TOKEN, SessionRecovery.SUMUP_CODE_INVALID_TOKEN)
+        assertTrue(SessionRecovery.onCheckoutFailure(SessionRecovery.SUMUP_CODE_INVALID_TOKEN, sdkLoggedIn = true))
+    }
+
+    @Test
+    fun onlyARealLoginProvesTheSessionAgain() {
+        assertTrue(SessionRecovery.staysUnproven(sessionUnproven = true, alreadyLoggedIn = true))
+        assertFalse(SessionRecovery.staysUnproven(sessionUnproven = true, alreadyLoggedIn = false))
+        assertFalse(SessionRecovery.staysUnproven(sessionUnproven = false, alreadyLoggedIn = true))
+    }
+
+    @Test
     fun anyFailureWithTheSdkLoggedOutNeedsRecovery() {
         assertTrue(SessionRecovery.onCheckoutFailure(1, sdkLoggedIn = false))
     }
