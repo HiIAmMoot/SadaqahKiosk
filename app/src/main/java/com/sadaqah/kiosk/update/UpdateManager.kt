@@ -53,6 +53,19 @@ data class TargetResolution(
 )
 
 /**
+ * Whether tonight's maintenance installs the target: a pin and a hotfix go at
+ * once, anything else waits out the grace period from when it was first seen.
+ */
+fun shouldInstallTonight(
+    pinned: Boolean,
+    hotfix: Boolean,
+    detectedAtMs: Long,
+    graceDays: Int,
+    nowMs: Long
+): Boolean =
+    pinned || hotfix || (detectedAtMs > 0 && nowMs - detectedAtMs >= graceDays * 86_400_000L)
+
+/**
  * Picks the release every automatic path targets — the update badge, the 02:00
  * maintenance install, the grace-period schedule and "Install now" all read the
  * result via [UpdateManager.latestKnown].
@@ -199,6 +212,7 @@ class UpdateManager(
         if (isPinned()) return null
         val detectedAt = updateAvailableSince
         if (detectedAt == 0L) return null
+        if (latestKnown?.isHotfix == true) return nextDailyMaintenanceAfter(System.currentTimeMillis())
         val graceExpiry = detectedAt + settings.autoUpdateGraceDays * 24L * 60 * 60 * 1000
         return nextDailyMaintenanceAfter(graceExpiry)
     }
@@ -318,13 +332,13 @@ class UpdateManager(
             return
         }
 
-        val shouldInstall = if (isPinned()) {
-            true
-        } else {
-            val detectedAt = updateAvailableSince
-            val grace = settings.autoUpdateGraceDays * 24L * 60 * 60 * 1000
-            detectedAt > 0 && (System.currentTimeMillis() - detectedAt) >= grace
-        }
+        val shouldInstall = shouldInstallTonight(
+            pinned = isPinned(),
+            hotfix = target.isHotfix,
+            detectedAtMs = updateAvailableSince,
+            graceDays = settings.autoUpdateGraceDays,
+            nowMs = System.currentTimeMillis()
+        )
 
         val apk = downloader.download(target) { /* nightly silent */ }
         if (apk == null) {
