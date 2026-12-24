@@ -36,8 +36,8 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Auto-update**: device polls a GitHub releases feed, silently installs updates during nightly maintenance, and rolls back via a 60-second watchdog if the new build crashes on startup. Requires device-owner provisioning. See [Auto-Update](#auto-update) below.
 - **Analytics & reporting** (optional, off by default): sends donation totals, the kiosk's own fault reports and its name to a Supabase project you host, so a fleet can be watched from one place. Nothing is configured in the shipped app. The reports identify the kiosk that sent them. See [Analytics](#analytics) and [Privacy](#privacy).
 - **Auto-start on boot**: launches automatically when the device powers on
-- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner
-- **Screensaver** after configurable idle timeout
+- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner. An unpinned kiosk pins itself again after a minute without a touch, unless pairing, the Wi-Fi or Bluetooth panel, an update or a manual unpin is holding it open
+- **Screensaver** after configurable idle timeout (60 minutes by default)
 - **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh
 - Responsive layout — tuned for Lenovo M9 tablet (800 dp portrait), scales to any Android device
 
@@ -309,6 +309,14 @@ End-to-end:
 | Auto-update **on**, target **pinned** (e.g. `1.3.5`) | Install at the next nightly window (02:00-02:30) (no grace — pinning is opt-in consent).                                                                                  |
 | Auto-update **off**          | Notifications still appear; install only happens when the operator taps **Install now** in Settings.                                                       |
 | **Install now** (manual)     | Operator taps the badge or the Settings button → biometric prompt → confirmation screen with the changelog → install begins immediately.                   |
+
+#### Hotfix releases
+
+Put a line reading `Hotfix: yes` in the GitHub release notes (on its own, any capitalisation) to have kiosks on **Latest** install it at the next nightly window, without waiting out the grace period.
+
+- Only kiosks already running 2.0.4 or later read the line. Older ones keep to the normal grace period.
+- Auto-update still has to be on.
+- Pre-releases are never installed automatically, with or without the line.
 
 Preflight gates that block any install path:
 - Not device-owner
