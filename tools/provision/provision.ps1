@@ -631,6 +631,12 @@ if ($Payload) {
         if (-not $result.destinationConfigured) { Die "applied, but no reporting destination — was the export taken with keys included?" }
         Warn "this app version cannot say whether the reporting destination came from this payload: check it in Settings > Analytics"
     }
+    # Apps before 2.1.0 do not report activation, so nothing is said for them.
+    if ($result.PSObject.Properties.Name -contains 'activated') {
+        if ($result.destinationConfigured -and -not $result.activated) {
+            Warn "reporting is set up but not activated: press Test connection on the kiosk (Settings > Analytics)"
+        }
+    }
     if ($Logo -and -not $result.logoDecodable) { Die "logo was copied but could not be decoded — check the image" }
 
     Ok "imported: $($result.kioskCode) / $($result.kioskName), install $($result.installId)"

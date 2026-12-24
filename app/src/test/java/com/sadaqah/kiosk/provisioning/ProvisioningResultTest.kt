@@ -19,6 +19,7 @@ class ProvisioningResultTest {
             kioskName = "Arnhem — hal",
             destinationConfigured = true,
             destinationRestoredFromPayload = true,
+            activated = true,
             affiliateKeyRestored = true,
             logoApplied = true,
             logoDecodable = true
@@ -29,8 +30,9 @@ class ProvisioningResultTest {
 
         assertEquals(result, parsed)
         assertEquals("applied", parsed.status)
-        // provision.ps1 reads this field by name.
+        // provision.ps1 reads these fields by name.
         assertTrue(json.contains("\"destinationRestoredFromPayload\":true"))
+        assertTrue(json.contains("\"activated\":true"))
     }
 
     @Test
@@ -70,7 +72,7 @@ class ProvisioningResultTest {
             setOf(
                 "runId", "status", "at", "appVersion", "installId", "kioskCode",
                 "kioskName", "destinationConfigured", "destinationRestoredFromPayload",
-                "affiliateKeyRestored",
+                "affiliateKeyRestored", "activated",
                 "logoApplied", "logoDecodable"
             ),
             keys

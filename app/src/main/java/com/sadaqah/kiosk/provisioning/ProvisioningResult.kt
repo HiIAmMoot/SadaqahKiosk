@@ -25,6 +25,9 @@ data class ProvisioningResult(
     /** True only when this run's payload is where the destination came from;
      *  [destinationConfigured] can be left over from an earlier one. */
     val destinationRestoredFromPayload: Boolean = false,
+    /** A test connection has succeeded for this destination. False after a
+     *  payload brought a new one: nothing is sent until someone runs the test. */
+    val activated: Boolean = false,
     val affiliateKeyRestored: Boolean = false,
     val logoApplied: Boolean = false,
     /** Separate from [logoApplied] because copying bytes proves nothing about

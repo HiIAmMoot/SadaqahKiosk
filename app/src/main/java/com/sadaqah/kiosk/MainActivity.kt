@@ -3209,6 +3209,7 @@ class MainActivity : FragmentActivity() {
                 affiliateKeyRestored = credentialsOk && affiliateKey.isNotBlank(),
                 destinationConfigured = destinationConfigured,
                 destinationRestoredFromPayload = reporting == ReportingImport.STORED,
+                activated = settings.analyticsActivatedAtMs != 0L,
                 logoApplied = logo != null,
                 logoDecodable = logo?.decodable == true
             )
