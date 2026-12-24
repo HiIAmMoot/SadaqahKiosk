@@ -62,7 +62,8 @@ class TelemetryManagerTest {
         credentials: TelemetryCredentials = TelemetryCredentials(InMemorySecretStore())
             .apply { save("https://abc.supabase.co", "publishable-key") },
         statusStore: TelemetryStatusStore = InMemoryStatusStore(),
-        upload: ((TelemetryConfig, List<QueuedEvent>) -> UploadOutcome)? = null
+        upload: ((TelemetryConfig, List<QueuedEvent>) -> UploadOutcome)? = null,
+        boundDestination: String? = null
     ) = TelemetryManager(
         outbox = outbox,
         credentials = credentials,
@@ -74,7 +75,8 @@ class TelemetryManagerTest {
                 activated = activated,
                 identity = identity,
                 privacyPolicyUrl = "https://example.org/privacy",
-                termsUrl = "https://example.org/terms"
+                termsUrl = "https://example.org/terms",
+                boundDestination = boundDestination
             )
         },
         networkAvailable = { online },
@@ -643,33 +645,60 @@ class TelemetryManagerTest {
         assertEquals(1, store.read().consecutiveFailuresByTable.values.maxOrNull() ?: 0)
     }
 
-    // ── FIX 3: activate() on a kiosk with a deep backlog ────────────────────
+    // ── activate() sends its own row and nothing else ───────────────────────
 
-    /**
-     * peek() only ever takes DEFAULT_BATCH rows from the head of the queue, and
-     * the activation row is appended at the tail. On a kiosk with at least that
-     * many rows already queued, this flush's page never reaches the activation
-     * row at all, so nothing is known yet about the destination — reporting
-     * Failed here would tell the operator a healthy destination is broken.
-     */
     @Test
-    fun activationBehindADeepBacklogIsQueuedNotFailed() {
+    fun activationSendsOnlyTheActivationRow() {
+        val outbox = outboxWith("d1", "d2")
+        val poster = ConstantPoster(HttpResponse(201, null))
+        val result = manager(outbox, poster, activated = false).activate()
+        assertEquals(ActivationResult.Succeeded, result)
+        assertEquals(1, poster.callCount)
+        assertFalse(poster.bodies[0].contains("\"d1\""))
+        assertEquals("the queued donations wait for a later flush", 2, outbox.size())
+    }
+
+    @Test
+    fun aFailedActivationSendsNoQueuedDonations() {
+        val outbox = outboxWith("d1")
+        val poster = ConstantPoster(HttpResponse(503, "down"))
+        val result = manager(outbox, poster, activated = false).activate()
+        assertTrue(result is ActivationResult.Failed)
+        assertEquals(1, poster.callCount)
+        assertFalse(poster.bodies[0].contains("\"d1\""))
+        assertEquals(2, outbox.size())
+    }
+
+    @Test
+    fun activationIsNotHeldUpByADeepBacklog() {
         val backlog = (1..TelemetryOutbox.DEFAULT_BATCH).map { "id-$it" }.toTypedArray()
         val outbox = outboxWith(*backlog)
-        // 503 rather than 201, so the backlog batch itself is not removed —
-        // isolating the assertion to what activate() reports, not queue mechanics.
-        val poster = ConstantPoster(HttpResponse(503, "down"))
-        val result = manager(outbox, poster).activate()
-        assertEquals(
-            "a row the page never reached must be Queued, not Failed",
-            ActivationResult.Queued,
-            result
+        val result = manager(outbox, ConstantPoster(HttpResponse(201, null))).activate()
+        assertEquals(ActivationResult.Succeeded, result)
+        assertEquals(TelemetryOutbox.DEFAULT_BATCH, outbox.size())
+    }
+
+    // ── the activation belongs to one destination ───────────────────────────
+
+    @Test
+    fun aFlushSendsNothingToADestinationTheActivationDoesNotBelongTo() {
+        val outbox = outboxWith("d1")
+        val poster = ConstantPoster(HttpResponse(201, null))
+        val block = manager(outbox, poster, boundDestination = "someone:else").flush()
+        assertEquals(FlushBlock.NOT_ACTIVATED, block)
+        assertEquals(0, poster.callCount)
+        assertEquals(1, outbox.size())
+    }
+
+    @Test
+    fun aFlushSendsToTheDestinationTheActivationBelongsTo() {
+        val outbox = outboxWith("d1")
+        val poster = ConstantPoster(HttpResponse(201, null))
+        val bound = DestinationBinding.identity(
+            TelemetryConfig("https://abc.supabase.co", "publishable-key")
         )
-        assertEquals(
-            "the activation row and the entire backlog must still be queued",
-            TelemetryOutbox.DEFAULT_BATCH + 1,
-            outbox.size()
-        )
+        assertEquals(FlushBlock.NONE, manager(outbox, poster, boundDestination = bound).flush())
+        assertEquals(0, outbox.size())
     }
 
     // ── FIX (I4): a status write concurrent with an in-flight flush must survive ─

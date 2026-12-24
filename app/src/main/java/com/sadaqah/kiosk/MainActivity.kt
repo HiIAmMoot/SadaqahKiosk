@@ -97,6 +97,8 @@ import java.util.concurrent.Executors
 
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
+/** Hash of the destination the activation belongs to. */
+private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
 private const val SCREENSAVER_IDLE_MIGRATED_KEY = "screensaver_idle_migrated_2_0_4"
 
 /** How often a flush is retried while the screensaver stays up. The screensaver
@@ -272,6 +274,19 @@ class MainActivity : FragmentActivity() {
         TelemetryCredentials(KeystoreSecretStore(this))
     }
     private val telemetryStatusStore: TelemetryStatusStore by lazy { PrefsStatusStore(this) }
+    private val destinationBinding: DestinationBinding by lazy {
+        DestinationBinding(
+            telemetryCredentials, telemetryOutbox, telemetryStatusStore,
+            readBound = { prefs.getString(TELEMETRY_DESTINATION_KEY, null) },
+            writeBound = { prefs.edit { putString(TELEMETRY_DESTINATION_KEY, it) } },
+            clearActivation = {
+                if (settings.analyticsActivatedAtMs != 0L) {
+                    settings = settings.copy(analyticsActivatedAtMs = 0L)
+                    saveSettings(settings)
+                }
+            }
+        )
+    }
     private val telemetryManager: TelemetryManager by lazy {
         TelemetryManager(
             outbox = telemetryOutbox,
@@ -279,12 +294,14 @@ class MainActivity : FragmentActivity() {
             statusStore = telemetryStatusStore,
             posterFor = { UrlConnectionPoster() },
             runtime = {
+                destinationBinding.adopt()
                 TelemetryRuntime(
                     enabled = settings.analyticsEnabled,
                     activated = settings.analyticsActivatedAtMs != 0L,
                     identity = EventIdentity.from(settings, BuildConfig.VERSION_NAME),
                     privacyPolicyUrl = settings.analyticsPrivacyPolicyUrl,
-                    termsUrl = settings.analyticsTermsUrl
+                    termsUrl = settings.analyticsTermsUrl,
+                    boundDestination = prefs.getString(TELEMETRY_DESTINATION_KEY, null)
                 )
             },
             networkAvailable = { isOnlineNow() }
@@ -961,7 +978,7 @@ class MainActivity : FragmentActivity() {
                     analyticsTestState = analyticsTestState,
                     onAnalyticsToggleEnabled = { enabled -> onSettingsChange(settings.copy(analyticsEnabled = enabled)) },
                     onAnalyticsSaveDestination = { url, key ->
-                        val verdict = telemetryCredentials.save(url, key)
+                        val verdict = saveTelemetryDestination(url, key)
                         refreshAnalyticsSnapshot()
                         // Only a stored destination is worth disclosing: a save
                         // the credentials layer rejected configured nothing, so
@@ -2940,7 +2957,9 @@ class MainActivity : FragmentActivity() {
         val credentialsOk = imported is ImportResult.Success
 
         // importSettings merges without the overrides, so re-apply them over it.
-        settings = apply.settings
+        // Keeps what the import decided about activation: apply.settings was
+        // merged before it, and would bring back the old destination's.
+        settings = apply.settings.copy(analyticsActivatedAtMs = settings.analyticsActivatedAtMs)
         // installId must exist before the result names it: on a first provision
         // the device has never completed a boot, so SettingsBootstrap has never
         // run and the field is still blank.
@@ -3218,13 +3237,22 @@ class MainActivity : FragmentActivity() {
         val importedUrl = result.secrets[SettingsExportFile.KEY_TELEMETRY_URL]
         val importedKey = result.secrets[SettingsExportFile.KEY_TELEMETRY_KEY]
         if (!importedUrl.isNullOrBlank() && !importedKey.isNullOrBlank()) {
-            when (val verdict = telemetryCredentials.save(importedUrl, importedKey)) {
+            when (val verdict = saveTelemetryDestination(importedUrl, importedKey)) {
                 is UrlVerdict.Valid -> refreshAnalyticsSnapshot()
                 is UrlVerdict.Invalid ->
                     Log.w("SettingsImport", "Imported telemetry URL rejected: ${verdict.reason}")
             }
         }
         return result
+    }
+
+    private fun saveTelemetryDestination(url: String, key: String): UrlVerdict = try {
+        destinationBinding.save(url, key)
+    } catch (t: Throwable) {
+        // Dropping the old queue writes to disk. The binding is then left on the
+        // old destination, which keeps flush() from sending to the new one.
+        Log.e("Telemetry", "saving the destination failed: ${t::class.java.name}")
+        UrlVerdict.Invalid("This device could not store the credentials securely.")
     }
 
     /** Applies configuration from an export while leaving its encrypted secrets behind. */
@@ -3438,13 +3466,16 @@ class MainActivity : FragmentActivity() {
                         }
                         TestConnectionState.Succeeded(strings.analyticsTestSucceeded)
                     }
-                    is ActivationResult.Queued -> TestConnectionState.Queued(strings.analyticsTestQueued)
                     is ActivationResult.Blocked -> TestConnectionState.Blocked(analyticsBlockedMessage(result.reason, strings))
                     // result.error is already redacted by the uploader, but the screen
                     // renders view.error (from status) for that — never the raw string here.
                     is ActivationResult.Failed -> TestConnectionState.Failed(strings.analyticsTestFailed)
                 }
-                if (result is ActivationResult.Succeeded && queueKioskName(force = true)) flushTelemetry("kiosk_name")
+                if (result is ActivationResult.Succeeded) {
+                    queueKioskName(force = true)
+                    // activate() sent only its own row; the queue follows now.
+                    flushTelemetry("activation")
+                }
                 refreshAnalyticsSnapshot()
             } catch (c: CancellationException) {
                 throw c

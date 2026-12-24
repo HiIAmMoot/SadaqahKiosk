@@ -320,7 +320,6 @@ interface Strings {
     val analyticsTesting: String
     val analyticsTestSucceeded: String
     val analyticsTestFailed: String
-    val analyticsTestQueued: String
     val analyticsStatus: String
     val analyticsQueued: String
     val analyticsLastUpload: String
@@ -610,7 +609,6 @@ object DutchStrings : Strings {
     override val analyticsTesting = "Bezig met testen..."
     override val analyticsTestSucceeded = "Verbonden. Deze kiosk rapporteert nu."
     override val analyticsTestFailed = "Kon de bestemming niet bereiken."
-    override val analyticsTestQueued = "In de wachtrij achter bestaande gebeurtenissen; wordt daarmee verstuurd."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Wacht op verzending"
     override val analyticsLastUpload = "Laatste upload"
@@ -816,7 +814,6 @@ object EnglishStrings : Strings {
     override val analyticsTesting = "Testing..."
     override val analyticsTestSucceeded = "Connected. This kiosk is now reporting."
     override val analyticsTestFailed = "Could not reach the destination."
-    override val analyticsTestQueued = "Queued behind existing events; it will send with them."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Waiting to send"
     override val analyticsLastUpload = "Last upload"
@@ -1108,7 +1105,6 @@ object GermanStrings : Strings {
     override val analyticsTesting = "Wird getestet..."
     override val analyticsTestSucceeded = "Verbunden. Dieser Kiosk meldet jetzt Daten."
     override val analyticsTestFailed = "Ziel konnte nicht erreicht werden."
-    override val analyticsTestQueued = "Hinter bestehenden Ereignissen eingereiht; wird mit ihnen gesendet."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Wartet auf Versand"
     override val analyticsLastUpload = "Letzter Upload"
@@ -1400,7 +1396,6 @@ object FrenchStrings : Strings {
     override val analyticsTesting = "Test en cours..."
     override val analyticsTestSucceeded = "Connecté. Ce kiosque transmet désormais ses données."
     override val analyticsTestFailed = "Impossible de joindre la destination."
-    override val analyticsTestQueued = "En file derrière les événements existants ; sera envoyé avec eux."
     override val analyticsStatus = "État"
     override val analyticsQueued = "En attente d'envoi"
     override val analyticsLastUpload = "Dernier envoi"
@@ -1692,7 +1687,6 @@ object SpanishStrings : Strings {
     override val analyticsTesting = "Probando..."
     override val analyticsTestSucceeded = "Conectado. Este kiosco ya está informando."
     override val analyticsTestFailed = "No se pudo contactar con el destino."
-    override val analyticsTestQueued = "En cola detrás de eventos existentes; se enviará junto con ellos."
     override val analyticsStatus = "Estado"
     override val analyticsQueued = "Esperando para enviar"
     override val analyticsLastUpload = "Última subida"
@@ -1984,7 +1978,6 @@ object ItalianStrings : Strings {
     override val analyticsTesting = "Test in corso..."
     override val analyticsTestSucceeded = "Connesso. Questo chiosco ora invia i dati."
     override val analyticsTestFailed = "Impossibile raggiungere la destinazione."
-    override val analyticsTestQueued = "In coda dopo gli eventi già presenti; verrà inviato con questi."
     override val analyticsStatus = "Stato"
     override val analyticsQueued = "In attesa di invio"
     override val analyticsLastUpload = "Ultimo invio"
@@ -2276,7 +2269,6 @@ object TurkishStrings : Strings {
     override val analyticsTesting = "Test ediliyor..."
     override val analyticsTestSucceeded = "Bağlandı. Bu kiosk artık veri gönderiyor."
     override val analyticsTestFailed = "Hedefe ulaşılamadı."
-    override val analyticsTestQueued = "Mevcut olayların arkasında sırada; onlarla birlikte gönderilecek."
     override val analyticsStatus = "Durum"
     override val analyticsQueued = "Gönderim bekleniyor"
     override val analyticsLastUpload = "Son gönderim"
@@ -2568,7 +2560,6 @@ object ArabicStrings : Strings {
     override val analyticsTesting = "جارٍ الاختبار..."
     override val analyticsTestSucceeded = "تم الاتصال. هذا الكشك يرسل التقارير الآن."
     override val analyticsTestFailed = "تعذر الوصول إلى الوجهة."
-    override val analyticsTestQueued = "في الطابور خلف الأحداث الحالية؛ سيُرسل معها."
     override val analyticsStatus = "الحالة"
     override val analyticsQueued = "في انتظار الإرسال"
     override val analyticsLastUpload = "آخر رفع"

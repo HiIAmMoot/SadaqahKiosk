@@ -53,7 +53,6 @@ sealed class TestConnectionState {
     object Idle : TestConnectionState()
     object Running : TestConnectionState()
     data class Succeeded(val message: String) : TestConnectionState()
-    data class Queued(val message: String) : TestConnectionState()
     data class Failed(val message: String) : TestConnectionState()
 
     /**
@@ -267,7 +266,6 @@ fun AnalyticsSettingsScreen(
                             is TestConnectionState.Idle -> {}
                             is TestConnectionState.Running -> Text(strings.analyticsTesting, color = border, fontSize = responsiveSp(12.0))
                             is TestConnectionState.Succeeded -> Text(testState.message, color = Color(0xFF2E7D32), fontSize = responsiveSp(12.0))
-                            is TestConnectionState.Queued -> Text(testState.message, color = border, fontSize = responsiveSp(12.0))
                             is TestConnectionState.Failed -> Text(testState.message, color = errorColor, fontSize = responsiveSp(12.0))
                             is TestConnectionState.Blocked -> Text(testState.message, color = border, fontSize = responsiveSp(12.0))
                         }

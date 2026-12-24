@@ -9,7 +9,10 @@ data class TelemetryRuntime(
     val activated: Boolean,
     val identity: EventIdentity,
     val privacyPolicyUrl: String,
-    val termsUrl: String
+    val termsUrl: String,
+    /** [DestinationBinding.identity] of the destination the activation belongs
+     *  to, or null when none has been recorded. */
+    val boundDestination: String? = null
 )
 
 /** What the operator sees after pressing "test connection". */
@@ -22,17 +25,6 @@ sealed class ActivationResult {
 
     /** Attempted and did not land. [error] is already redacted. Row stays queued. */
     data class Failed(val error: String?) : ActivationResult()
-
-    /** The gate allowed a flush and the row was appended, but [TelemetryOutbox.peek]
-     *  only ever takes [TelemetryOutbox.DEFAULT_BATCH] rows from the *head* of the
-     *  queue, and this kiosk already had at least that many rows ahead of the
-     *  activation row. This flush's page never reached it, so nothing is known yet
-     *  about whether the destination works — this is **not** a failure of the
-     *  destination, and must not be shown to the operator as one. The row stays
-     *  queued and a later flush (automatic or another press of the button) will
-     *  reach it. Tell the operator the destination is untested because of a
-     *  backlog, not that it is broken. */
-    object Queued : ActivationResult()
 }
 
 /**
@@ -66,15 +58,6 @@ class TelemetryManager(
      *  having to hand back anything richer than [FlushBlock]. Not meant for
      *  concurrent callers, same as the rest of this class. */
     private var lastUploadOutcome: UploadOutcome? = null
-
-    /** The ids [TelemetryOutbox.peek] actually returned for the most recent
-     *  [flush] call (set right after the peek, cleared at the start of every
-     *  call, same lifetime as [lastUploadOutcome]). This is what lets [activate]
-     *  tell "attempted this flush but not confirmed" (a real failure) apart from
-     *  "never got a turn because the page didn't reach it" (FIX 3) — both leave
-     *  the activation row absent from [lastUploadOutcome]'s two sets, so that
-     *  alone can't distinguish them. */
-    private var lastAttemptedIds: Set<String>? = null
 
     fun status(): TelemetryStatus = statusStore.read().copy(queued = outbox.size())
 
@@ -155,7 +138,8 @@ class TelemetryManager(
     }
 
     /**
-     * Writes the activation row and sends it immediately. This doubles as the
+     * Writes the activation row and sends it immediately, on its own: the queued
+     * donations only leave once this has succeeded. This doubles as the
      * configuration smoke test: a successful insert is the operator's confirmation
      * that the destination is real, so a mistyped endpoint surfaces at the bench.
      * A failure leaves the row queued rather than discarding it, so retrying is
@@ -236,25 +220,20 @@ class TelemetryManager(
             return ActivationResult.Failed(t::class.java.name)
         }
 
-        val block = flush(treatAsActivated = true)
+        val block = flush(only = QueuedEvent(event.id, event.table, event.payloadJson(), clock()))
         return when {
             block != FlushBlock.NONE -> ActivationResult.Blocked(block)
             lastUploadOutcome?.uploadedIds?.contains(event.id) == true -> ActivationResult.Succeeded
-            // FIX 3: absence from the outcome is ambiguous by itself — it also
-            // describes a row this flush never even sent. lastAttemptedIds
-            // disambiguates: if the activation row wasn't in the page peek()
-            // returned, nothing was attempted and this is a healthy kiosk with a
-            // backlog, not a broken destination.
-            lastAttemptedIds?.contains(event.id) != true -> ActivationResult.Queued
             else -> ActivationResult.Failed(statusStore.read().lastError)
         }
     }
 
-    fun flush(): FlushBlock = flush(treatAsActivated = false)
+    fun flush(): FlushBlock = flush(only = null)
 
-    private fun flush(treatAsActivated: Boolean): FlushBlock {
+    /** [only] is the activation row: sent alone, and without the activation
+     *  check it exists to satisfy. */
+    private fun flush(only: QueuedEvent?): FlushBlock {
         lastUploadOutcome = null
-        lastAttemptedIds = null
 
         val current = runtime()
         val config = credentials.load()
@@ -265,7 +244,7 @@ class TelemetryManager(
             GateInputs(
                 enabled = current.enabled,
                 configured = config != null,
-                activated = current.activated || treatAsActivated,
+                activated = current.activated || only != null,
                 networkAvailable = networkAvailable(),
                 queueDepth = outbox.size()
             ),
@@ -276,17 +255,19 @@ class TelemetryManager(
         // config is null — but written so a null config can never fall through
         // as a false NONE if that ever changes.
         val cfg = config ?: return FlushBlock.NOT_CONFIGURED
+        // Checked against the config just loaded, so a destination saved while
+        // this flush was starting cannot receive the old one's rows.
+        if (only == null && current.boundDestination != null &&
+            current.boundDestination != DestinationBinding.identity(cfg)
+        ) {
+            return FlushBlock.NOT_ACTIVATED
+        }
 
         val backedOffTables = before.backoffUntilMsByTable
             .filterValues { TelemetryGate.isTableBackedOff(it, now) }
             .keys
 
-        val batch = outbox.peek(excludeTables = backedOffTables)
-        // Recorded regardless of what happens next, so activate() can tell a row
-        // this page never reached (FIX 3) apart from one it sent but could not
-        // confirm. Automatically correct under exclusion: an excluded row was
-        // never in the batch to begin with.
-        lastAttemptedIds = batch.map { it.id }.toSet()
+        val batch = if (only != null) listOf(only) else outbox.peek(excludeTables = backedOffTables)
         if (batch.isEmpty()) {
             // The gate already reported EMPTY_QUEUE if the queue was empty, so
             // an empty batch here almost always means exclusion emptied it. A

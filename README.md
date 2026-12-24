@@ -437,7 +437,10 @@ Read [Privacy](#privacy) first. The reports identify the kiosk that sent them.
    room. The screen warns if the key does not start with `sb_publishable_`.
 4. Set the kiosk code, the privacy policy URL and the terms URL.
 5. Turn on **Send analytics**, then press **Test connection**. A successful test
-   writes one activation row and is what starts reporting.
+   writes one activation row and is what starts reporting. The test sends only that
+   row; anything already queued follows once it has succeeded. The activation belongs
+   to one destination: saving a different URL or key needs a new test, and a
+   different URL also drops the rows queued for the old one.
 
 The URL must be `https`. The app rejects `http`, a URL carrying a username or
 password, and a URL with a query string or fragment, all at entry rather than at
