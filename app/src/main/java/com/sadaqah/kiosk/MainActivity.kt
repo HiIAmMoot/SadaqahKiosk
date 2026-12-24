@@ -333,7 +333,8 @@ class MainActivity : FragmentActivity() {
                     boundDestination = prefs.getString(TELEMETRY_DESTINATION_KEY, null)
                 )
             },
-            networkAvailable = { isOnlineNow() }
+            networkAvailable = { isOnlineNow() },
+            onActivated = { destinationBinding.confirm(it) }
         )
     }
 

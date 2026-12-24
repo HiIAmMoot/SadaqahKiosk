@@ -27,9 +27,33 @@ class DestinationBinding(
     fun save(baseUrl: String, publishableKey: String): UrlVerdict {
         adopt()
         val verdict = credentials.save(baseUrl, publishableKey)
-        if (verdict is UrlVerdict.Valid) rebind()
+        if (verdict is UrlVerdict.Valid) {
+            try {
+                rebind()
+            } catch (t: Throwable) {
+                // Left unbound to the new destination, flush() would refuse for
+                // ever while the screen still says activated.
+                clearActivation()
+                throw t
+            }
+        }
         return verdict
     }
+
+    /**
+     * A test reached [config], so the queue and the activation belong to it now.
+     * This also repairs a save that stored the credentials and then failed.
+     */
+    fun confirm(config: TelemetryConfig) {
+        val new = identity(config)
+        if (credentials.load()?.let(::identity) != new) return
+        val old = readBound()
+        if (old == new) return
+        if (old != null && projectOf(old) != projectOf(new)) outbox.clear()
+        writeBound(new)
+    }
+
+    private fun projectOf(identity: String) = identity.substringBefore(':')
 
     private fun rebind() {
         val new = identity(credentials.load() ?: return)
@@ -38,7 +62,7 @@ class DestinationBinding(
         if (old != null) {
             // A new key on the same project still reaches the same data owner,
             // so those rows keep waiting for the next successful test.
-            if (old.substringBefore(':') != new.substringBefore(':')) outbox.clear()
+            if (projectOf(old) != projectOf(new)) outbox.clear()
             statusStore.write(TelemetryStatus())
         }
         clearActivation()

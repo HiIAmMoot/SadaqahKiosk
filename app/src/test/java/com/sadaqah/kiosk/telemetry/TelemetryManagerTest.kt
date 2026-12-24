@@ -63,7 +63,8 @@ class TelemetryManagerTest {
             .apply { save("https://abc.supabase.co", "publishable-key") },
         statusStore: TelemetryStatusStore = InMemoryStatusStore(),
         upload: ((TelemetryConfig, List<QueuedEvent>) -> UploadOutcome)? = null,
-        boundDestination: String? = null
+        boundDestination: String? = null,
+        onActivated: (TelemetryConfig) -> Unit = {}
     ) = TelemetryManager(
         outbox = outbox,
         credentials = credentials,
@@ -81,6 +82,7 @@ class TelemetryManagerTest {
         },
         networkAvailable = { online },
         clock = { now },
+        onActivated = onActivated,
         upload = upload ?: { config, batch ->
             TelemetryUploader(config.baseUrl, config.publishableKey, poster).upload(batch)
         }
@@ -679,6 +681,18 @@ class TelemetryManagerTest {
     }
 
     // ── the activation belongs to one destination ───────────────────────────
+
+    @Test
+    fun onlyASuccessfulActivationReportsTheDestinationItReached() {
+        val reached = mutableListOf<TelemetryConfig>()
+        manager(TelemetryOutbox(temp.newFile()), ConstantPoster(HttpResponse(401, "bad key")),
+            onActivated = { reached += it }).activate()
+        assertTrue(reached.isEmpty())
+
+        manager(TelemetryOutbox(temp.newFile()), ConstantPoster(HttpResponse(201, null)),
+            onActivated = { reached += it }).activate()
+        assertEquals(listOf("https://abc.supabase.co"), reached.map { it.baseUrl })
+    }
 
     @Test
     fun aFlushSendsNothingToADestinationTheActivationDoesNotBelongTo() {

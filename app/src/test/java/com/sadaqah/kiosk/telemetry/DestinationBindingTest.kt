@@ -2,6 +2,7 @@ package com.sadaqah.kiosk.telemetry
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -93,6 +94,44 @@ class DestinationBindingTest {
     fun nothingIsBoundWithoutADestination() {
         binding.adopt()
         assertNull(bound)
+    }
+
+    @Test
+    fun aSuccessfulTestBindsTheCredentialsNowLoaded() {
+        activatedKiosk()
+        // A save that stored the new credentials and then failed.
+        credentials.save("https://b.supabase.co", "key-b")
+
+        binding.confirm(TelemetryConfig("https://b.supabase.co", "key-b"))
+
+        assertEquals(DestinationBinding.identity(TelemetryConfig("https://b.supabase.co", "key-b")), bound)
+        assertEquals("the other project's rows must not follow", 0, outbox.size())
+    }
+
+    @Test
+    fun aTestOfCredentialsSinceReplacedBindsNothing() {
+        activatedKiosk()
+        val before = bound
+        binding.confirm(TelemetryConfig("https://b.supabase.co", "key-b"))
+        assertEquals(before, bound)
+        assertEquals(1, outbox.size())
+    }
+
+    @Test
+    fun aSaveThatFailsHalfWayDropsTheActivation() {
+        activatedKiosk()
+        val failing = object : TelemetryStatusStore {
+            override fun read() = TelemetryStatus()
+            override fun write(status: TelemetryStatus) = throw IllegalStateException("disk full")
+        }
+        val halfway = DestinationBinding(
+            credentials, outbox, failing,
+            readBound = { bound }, writeBound = { bound = it }, clearActivation = { activated = false }
+        )
+
+        assertThrows(IllegalStateException::class.java) { halfway.save("https://b.supabase.co", "key-b") }
+
+        assertEquals(false, activated)
     }
 
     @Test

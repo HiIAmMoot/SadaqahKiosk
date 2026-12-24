@@ -44,6 +44,8 @@ class TelemetryManager(
     private val runtime: () -> TelemetryRuntime,
     private val networkAvailable: () -> Boolean,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** Told which destination a successful activation actually reached. */
+    private val onActivated: (TelemetryConfig) -> Unit = {},
     /** Seam over the uploader itself, not just the transport: it lets a test
      *  drive an [UploadOutcome] the real [TelemetryUploader] cannot produce for
      *  a non-empty batch (all-empty, non-retryable), which is exactly the shape
@@ -58,6 +60,9 @@ class TelemetryManager(
      *  having to hand back anything richer than [FlushBlock]. Not meant for
      *  concurrent callers, same as the rest of this class. */
     private var lastUploadOutcome: UploadOutcome? = null
+
+    /** The destination the last upload went to. */
+    private var lastConfig: TelemetryConfig? = null
 
     fun status(): TelemetryStatus = statusStore.read().copy(queued = outbox.size())
 
@@ -223,7 +228,10 @@ class TelemetryManager(
         val block = flush(only = QueuedEvent(event.id, event.table, event.payloadJson(), clock()))
         return when {
             block != FlushBlock.NONE -> ActivationResult.Blocked(block)
-            lastUploadOutcome?.uploadedIds?.contains(event.id) == true -> ActivationResult.Succeeded
+            lastUploadOutcome?.uploadedIds?.contains(event.id) == true -> {
+                lastConfig?.let(onActivated)
+                ActivationResult.Succeeded
+            }
             else -> ActivationResult.Failed(statusStore.read().lastError)
         }
     }
@@ -287,6 +295,7 @@ class TelemetryManager(
             return if (backedOffTables.isEmpty()) FlushBlock.EMPTY_QUEUE else FlushBlock.BACKING_OFF
         }
 
+        lastConfig = cfg
         val outcome = try {
             upload(cfg, batch)
         } catch (t: Throwable) {
