@@ -172,4 +172,21 @@ class PinPolicyTest {
     fun aNewTouchAllowsAnotherTry() {
         assertTrue(repinDue(lastInteractionTime = 2_000L, triedFor = 1_000L))
     }
+
+    @Test
+    fun withoutAManualUnpinThereIsNoHoldToExpire() {
+        assertFalse(PinPolicy.manualHoldExpired(manualUnpinHold = false, idleMs = 3_600_000L))
+    }
+
+    @Test
+    fun aManualUnpinHoldsForFiveMinutesWithoutATouch() {
+        assertFalse(PinPolicy.manualHoldExpired(manualUnpinHold = true, idleMs = 0L))
+        assertFalse(PinPolicy.manualHoldExpired(manualUnpinHold = true, idleMs = 299_999L))
+    }
+
+    @Test
+    fun aManualUnpinEndsAfterFiveMinutesWithoutATouch() {
+        assertTrue(PinPolicy.manualHoldExpired(manualUnpinHold = true, idleMs = 300_000L))
+        assertTrue(PinPolicy.manualHoldExpired(manualUnpinHold = true, idleMs = 3_600_000L))
+    }
 }

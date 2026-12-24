@@ -36,7 +36,7 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Auto-update**: device polls a GitHub releases feed, silently installs updates during nightly maintenance, and rolls back via a 60-second watchdog if the new build crashes on startup. Requires device-owner provisioning. See [Auto-Update](#auto-update) below.
 - **Analytics & reporting** (optional, off by default): sends donation totals, the kiosk's own fault reports and its name to a Supabase project you host, so a fleet can be watched from one place. Nothing is configured in the shipped app. The reports identify the kiosk that sent them. See [Analytics](#analytics) and [Privacy](#privacy).
 - **Auto-start on boot**: launches automatically when the device powers on
-- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner. With device owner, an unpinned kiosk pins itself again after a minute without a touch, unless pairing, the Wi-Fi or Bluetooth panel, an update or a manual unpin is holding it open
+- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner. With device owner, an unpinned kiosk pins itself again after a minute without a touch, unless pairing, the Wi-Fi or Bluetooth panel or an update is holding it open. A manual unpin from settings lasts until 5 minutes pass without a touch in the app (the screensaver and the nightly run end it too)
 - **Screensaver** after configurable idle timeout (60 minutes by default)
 - **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh
 - Responsive layout — tuned for Lenovo M9 tablet (800 dp portrait), scales to any Android device

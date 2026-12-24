@@ -166,7 +166,8 @@ class MainActivity : FragmentActivity() {
     private var pairingUnpinJob: Job? = null
     /** Reads Android's lock state back after a pin attempt; see [startAppPinning]. */
     private var pinVerifyJob: Job? = null
-    /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
+    /** Staff unpinned by hand in settings. Ends after 5 min without a touch, and
+     *  when the screensaver or the nightly run starts. */
     private var manualUnpinHold = false
     /** True from the moment SumUp's checkout opens until its result arrives. */
     private var checkoutOpen = false
@@ -753,6 +754,13 @@ class MainActivity : FragmentActivity() {
                             manualUnpinHold = false
                             ensurePinned("screensaver")
                             screensaverJustRan = true
+                        }
+
+                        // A deliberate unpin doesn't stay open forever. The
+                        // idle re-pin below then pins.
+                        if (PinPolicy.manualHoldExpired(manualUnpinHold, idleTime)) {
+                            manualUnpinHold = false
+                            Log.d("ScreenPin", "Manual unpin ended after ${idleTime}ms idle")
                         }
 
                         // One try per quiet stretch; an ignored request has its
@@ -1484,8 +1492,9 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** The Unpin button in settings. Holds until the screensaver starts,
-     *  which relocks (owner, 2026-12-10). */
+    /** The Unpin button in settings. Holds until 5 min pass without a touch in
+     *  the app (owner, 2026-12-24); the screensaver and the nightly run end it
+     *  too. Touches in other apps don't count. */
     fun unpinApp() {
         manualUnpinHold = true
         autoPinJob?.cancel()
