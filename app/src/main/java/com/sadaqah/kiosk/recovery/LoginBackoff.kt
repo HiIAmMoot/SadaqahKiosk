@@ -31,3 +31,33 @@ class LoginBackoff {
         val DELAYS_MS = longArrayOf(5 * 60_000L, 10 * 60_000L, 15 * 60_000L)
     }
 }
+
+/**
+ * @notice When the silent login stops being retried and staff have to log in.
+ * @dev Every attempt against missing stored credentials flashes SumUp's login form on a public
+ *  screen. A successful login ends the stop.
+ */
+object LoginGiveUp {
+    /** The close label of a silent login still on screen after its watchdog: SumUp's real form. */
+    const val FORM_CLOSE_LABEL = "login_watchdog"
+    private const val FORM_LIMIT = 3
+    private const val REPORT_EVERY_MS = 24 * 60 * 60_000L
+
+    /** The run of silent logins that ended on the form, after this result. */
+    fun formFailures(previous: Int, silent: Boolean, closedBy: String?, succeeded: Boolean): Int = when {
+        succeeded -> 0
+        !silent -> previous
+        closedBy == FORM_CLOSE_LABEL -> previous + 1
+        else -> 0
+    }
+
+    /** Why retrying has stopped, or null while it goes on. */
+    fun stopReason(gaveUp: Boolean, formFailures: Int): String? = when {
+        gaveUp -> "gave_up"
+        formFailures >= FORM_LIMIT -> "login_form"
+        else -> null
+    }
+
+    fun reportDue(nowMs: Long, lastAtMs: Long): Boolean =
+        lastAtMs <= 0L || nowMs - lastAtMs >= REPORT_EVERY_MS || nowMs < lastAtMs
+}

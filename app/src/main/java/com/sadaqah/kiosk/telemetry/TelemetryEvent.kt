@@ -68,7 +68,8 @@ enum class DiagnosticKind(val wire: String, val severity: DiagnosticSeverity) {
     CHECKOUT_INTERRUPTED("checkout_interrupted", DiagnosticSeverity.WARN),
     SUMUP_SESSION_EXPIRED("sumup_session_expired", DiagnosticSeverity.WARN),
     SUMUP_LOGIN("sumup_login", DiagnosticSeverity.INFO),
-    SUMUP_SESSION_RESTART("sumup_session_restart", DiagnosticSeverity.WARN)
+    SUMUP_SESSION_RESTART("sumup_session_restart", DiagnosticSeverity.WARN),
+    SUMUP_LOGIN_NEEDED("sumup_login_needed", DiagnosticSeverity.ERROR)
 }
 
 /**

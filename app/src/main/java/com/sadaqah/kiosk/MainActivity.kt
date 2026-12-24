@@ -102,6 +102,8 @@ private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / c
 /** How long the screen must be untouched before the app retries a login by itself. */
 private const val LOGIN_RETRY_IDLE_MS = 60_000L
 private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
+private const val LOGIN_FORM_FAILURES_KEY = "sumup_login_form_failures"
+private const val LOGIN_NEEDED_AT_KEY = "sumup_login_needed_at"
 /** Long enough for the donor to read that the payment failed. */
 private const val SESSION_RESTART_DELAY_MS = 5_000L
 /** When SumUp last logged in for real, to learn how long its token lives. */
@@ -1205,6 +1207,7 @@ class MainActivity : FragmentActivity() {
                     data != null,
                     data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                 )
+                if (loginSucceeded) countLoginForm(closedBy, succeeded = true)
                 if (PinPolicy.isLoginTimeoutClose(closedBy, loginSucceeded)) {
                     // Closed by our own 10-min timeout: nobody was logging in,
                     // so this is no SumUp failure. Back to the kiosk, relock.
@@ -1284,6 +1287,7 @@ class MainActivity : FragmentActivity() {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpLogin", "Login failed", errorCode, data)
+                    countLoginForm(closedBy, succeeded = false)
                     // Not SumUp's message: it comes in SumUp's own language. It is in the log.
                     Toast.makeText(this, strings.logInFailed, Toast.LENGTH_LONG).show()
                     val result = restartManager.recordReinitFailure()
@@ -1570,11 +1574,39 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    private fun countLoginForm(closedBy: String?, succeeded: Boolean) {
+        val previous = prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0)
+        val count = LoginGiveUp.formFailures(previous, loginSilent, closedBy, succeeded)
+        // On disk: restarts don't bring stored credentials back.
+        if (count != previous) prefs.edit { putInt(LOGIN_FORM_FAILURES_KEY, count) }
+    }
+
+    private fun reportLoginNeeded(reason: String) {
+        val now = System.currentTimeMillis()
+        if (!LoginGiveUp.reportDue(now, prefs.getLong(LOGIN_NEEDED_AT_KEY, 0L))) return
+        prefs.edit { putLong(LOGIN_NEEDED_AT_KEY, now) }
+        Log.w("SumUpLogin", "No more silent logins ($reason) \u2014 staff have to log in")
+        val snapshot = sumUpSnapshot()
+        reportDiagnostic(DiagnosticKind.SUMUP_LOGIN_NEEDED, detail = {
+            withSumUp(DiagnosticEvents.loginNeededDetail(reason), snapshot, message = null)
+        })
+    }
+
     /** Called from the idle loop: a logged-out kiosk keeps trying on a [LoginBackoff]. */
     private fun retryLoginWhenDue() {
+        val waiting = !settings.testMode && !isLoggedIn && autoLoginPending
+        val stopReason = if (waiting && !loginInFlight) {
+            LoginGiveUp.stopReason(restartManager.gaveUpReported, prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0))
+        } else {
+            null
+        }
+        if (stopReason != null) {
+            reportLoginNeeded(stopReason)
+            return
+        }
         val due = loginBackoff.due(
             nowMs = SystemClock.elapsedRealtime(),
-            waiting = !settings.testMode && !isLoggedIn && autoLoginPending,
+            waiting = waiting,
             // Not while someone may be working the screen, or another login is under way.
             mayRun = isNetworkAvailable && !loginInFlight && firstFrameDone && !isEditingSettings &&
                 maintenanceReason == null && !reinitMutex.isLocked &&
@@ -2192,7 +2224,7 @@ class MainActivity : FragmentActivity() {
                 // openCardReaderPage), so a throw from the call itself can never
                 // arm it. The no-launch case is covered by the clear right before
                 // openLoginActivity above.
-                syntheticCloseLogin = "login_watchdog"
+                syntheticCloseLogin = LoginGiveUp.FORM_CLOSE_LABEL
                 finishActivity(1)
             }
         }

@@ -493,6 +493,10 @@ object DiagnosticEvents {
             if (lastLoginAtMs > 0L) addProperty("age_ms", nowMs - lastLoginAtMs)
         }.toString()
 
+    /** Why the kiosk stopped logging itself in; see `LoginGiveUp`. */
+    fun loginNeededDetail(reason: String): String =
+        JsonObject().apply { addProperty("reason", reason) }.toString()
+
     fun bluetoothWatchdogDetail(offMs: Long): String =
         JsonObject().apply { addProperty("off_ms", offMs) }.toString()
 

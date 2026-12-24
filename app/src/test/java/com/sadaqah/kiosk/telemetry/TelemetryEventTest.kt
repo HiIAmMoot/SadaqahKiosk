@@ -111,7 +111,8 @@ class TelemetryEventTest {
             DiagnosticKind.CHECKOUT_INTERRUPTED to ("checkout_interrupted" to DiagnosticSeverity.WARN),
             DiagnosticKind.SUMUP_SESSION_EXPIRED to ("sumup_session_expired" to DiagnosticSeverity.WARN),
             DiagnosticKind.SUMUP_LOGIN to ("sumup_login" to DiagnosticSeverity.INFO),
-            DiagnosticKind.SUMUP_SESSION_RESTART to ("sumup_session_restart" to DiagnosticSeverity.WARN)
+            DiagnosticKind.SUMUP_SESSION_RESTART to ("sumup_session_restart" to DiagnosticSeverity.WARN),
+            DiagnosticKind.SUMUP_LOGIN_NEEDED to ("sumup_login_needed" to DiagnosticSeverity.ERROR)
         )
         assertEquals(DiagnosticKind.entries.size, expected.size)
         for ((kind, spec) in expected) {
@@ -121,8 +122,8 @@ class TelemetryEventTest {
     }
 
     @Test
-    fun diagnostic_hasEighteenKinds() {
-        assertEquals(18, DiagnosticKind.values().size)
+    fun diagnostic_hasNineteenKinds() {
+        assertEquals(19, DiagnosticKind.values().size)
     }
 
     @Test

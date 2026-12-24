@@ -594,7 +594,7 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Eighteen kinds, with a fixed severity each. Reference for query authors, not a
+Nineteen kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
@@ -603,6 +603,7 @@ constraint.
 | `restart_triggered` | error | Repeated failures crossed the auto-restart threshold | `reason`, `outcome` (`restarted` or `gave_up`) |
 | `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in | `age_ms` since the last real login, context |
 | `sumup_login` | info | SumUp answered a login; at most one per `trigger` every 10 minutes | `sdk_code`, `silent`, `trigger` (`startup`, `nightly_restart`, `reinit`, `recovery`, `backoff`, `manual`), `since_last_fresh_login_s`, `duration_ms`, `closed_by` |
+| `sumup_login_needed` | error | The kiosk stopped retrying its SumUp login and waits for staff; at most once a day | `reason` (`gave_up`: the restart limit is used up, `login_form`: SumUp showed its login form three times in a row), context |
 | `sumup_session_restart` | warn | The app restarted itself for a fresh SumUp session | `reason` (`nightly`, `owed`, `session_lost`), `session_age_s`, context |
 | `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `cause`, `closed_by`, context |
 | `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `cause`, `closed_by`, context |
@@ -810,7 +811,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of eighteen kinds, listed under [Analytics](#analytics) |
+| `kind` | One of nineteen kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |
