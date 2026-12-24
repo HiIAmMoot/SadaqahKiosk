@@ -96,34 +96,80 @@ class PinPolicyTest {
         assertEquals(10 * 60 * 1000L, PinPolicy.LOGIN_SCREEN_TIMEOUT_MS)
     }
 
+    private fun repinDue(
+        idleMs: Long = 60_000L,
+        lastInteractionTime: Long = 1_000L,
+        triedFor: Long = 0L,
+        systemLocked: Boolean = false,
+        shouldBePinned: Boolean = true,
+        autoPinPending: Boolean = false,
+        lockTaskPermitted: Boolean = true,
+        screensaverJustRan: Boolean = false,
+    ) = PinPolicy.idleRepinDue(
+        idleMs = idleMs,
+        lastInteractionTime = lastInteractionTime,
+        triedFor = triedFor,
+        systemLocked = systemLocked,
+        shouldBePinned = shouldBePinned,
+        autoPinPending = autoPinPending,
+        lockTaskPermitted = lockTaskPermitted,
+        screensaverJustRan = screensaverJustRan,
+    )
+
     @Test
     fun aKioskLeftAloneForAMinuteIsDueForRepin() {
-        assertTrue(PinPolicy.idleRepinDue(60_000L, systemLocked = false, shouldBePinned = true))
-        assertTrue(PinPolicy.idleRepinDue(3_600_000L, systemLocked = false, shouldBePinned = true))
+        assertTrue(repinDue(idleMs = 60_000L))
+        assertTrue(repinDue(idleMs = 3_600_000L))
     }
 
     @Test
     fun aRecentTouchPutsTheRepinOff() {
-        assertFalse(PinPolicy.idleRepinDue(59_999L, systemLocked = false, shouldBePinned = true))
+        assertFalse(repinDue(idleMs = 59_999L))
     }
 
     @Test
     fun aPinnedKioskIsNotRepinned() {
-        assertFalse(PinPolicy.idleRepinDue(60_000L, systemLocked = true, shouldBePinned = true))
+        assertFalse(repinDue(systemLocked = true))
     }
 
     /** Pairing, system settings, an update or a manual unpin still keep it open. */
     @Test
     fun aDeliberatelyUnpinnedKioskIsLeftAlone() {
+        assertFalse(repinDue(shouldBePinned = false))
         for (inputs in listOf(
             idleUnlocked.copy(pairingActive = true),
             idleUnlocked.copy(systemSettingsOpen = true),
             idleUnlocked.copy(updating = true),
             idleUnlocked.copy(manualUnpinHold = true),
         )) {
-            assertFalse(
-                PinPolicy.idleRepinDue(60_000L, false, PinPolicy.shouldBePinned(inputs))
-            )
+            assertFalse(repinDue(shouldBePinned = PinPolicy.shouldBePinned(inputs)))
         }
+    }
+
+    /** SumUp may chain into its next screen; the delayed auto-pin covers it. */
+    @Test
+    fun aPendingAutoPinIsNotOvertaken() {
+        assertFalse(repinDue(autoPinPending = true))
+    }
+
+    /** Without device owner the request is Android's "pin this app?" dialog. */
+    @Test
+    fun aPlainInstallIsNeverRepinnedWhenIdle() {
+        assertFalse(repinDue(lockTaskPermitted = false))
+    }
+
+    @Test
+    fun theTickThatStartedTheScreensaverAsksOnlyOnce() {
+        assertFalse(repinDue(screensaverJustRan = true))
+    }
+
+    @Test
+    fun aQuietStretchIsTriedOnlyOnce() {
+        assertFalse(repinDue(lastInteractionTime = 1_000L, triedFor = 1_000L))
+    }
+
+    @Test
+    fun aNewTouchAllowsAnotherTry() {
+        assertTrue(repinDue(lastInteractionTime = 2_000L, triedFor = 1_000L))
     }
 }

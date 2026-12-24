@@ -732,6 +732,7 @@ class MainActivity : FragmentActivity() {
                         val idleTime = System.currentTimeMillis() - lastInteractionTime
                         val screensaverDelay = settings.screensaverIdleTimeoutSec * 1000L
 
+                        var screensaverJustRan = false
                         if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null) {
                             isScreensaverActive = true
                             Log.d("Screensaver", "Activated after idle")
@@ -745,16 +746,24 @@ class MainActivity : FragmentActivity() {
                             // and catches a pin Android dropped.
                             manualUnpinHold = false
                             ensurePinned("screensaver")
+                            screensaverJustRan = true
                         }
 
-                        // One try per quiet stretch: on a plain install an ignored
-                        // request is Android's "pin this app?" dialog, which must
-                        // not come back every tick.
+                        // One try per quiet stretch; an ignored request has its
+                        // own retry in startAppPinning.
                         val locked = isLockTaskActive()
                         if (locked) {
                             idleRepinTried = 0L
-                        } else if (idleRepinTried != lastInteractionTime &&
-                            PinPolicy.idleRepinDue(idleTime, locked, PinPolicy.shouldBePinned(pinInputs(locked)))
+                        } else if (PinPolicy.idleRepinDue(
+                                idleMs = idleTime,
+                                lastInteractionTime = lastInteractionTime,
+                                triedFor = idleRepinTried,
+                                systemLocked = locked,
+                                shouldBePinned = PinPolicy.shouldBePinned(pinInputs(locked)),
+                                autoPinPending = autoPinJob?.isActive == true,
+                                lockTaskPermitted = isLockTaskPermitted(),
+                                screensaverJustRan = screensaverJustRan,
+                            )
                         ) {
                             idleRepinTried = lastInteractionTime
                             ensurePinned("idle")
@@ -1221,6 +1230,11 @@ class MainActivity : FragmentActivity() {
         getSystemService(ActivityManager::class.java)?.lockTaskModeState !=
             ActivityManager.LOCK_TASK_MODE_NONE
 
+    /** True for a device owner kiosk, where pinning needs no confirmation. */
+    private fun isLockTaskPermitted(): Boolean =
+        getSystemService(DevicePolicyManager::class.java)
+            ?.isLockTaskPermitted(packageName) == true
+
     private fun pinInputs(systemLocked: Boolean) = PinPolicy.Inputs(
         systemLocked = systemLocked,
         pairingActive = pairingUnpinJob != null,
@@ -1274,9 +1288,7 @@ class MainActivity : FragmentActivity() {
             delay(PinPolicy.PIN_VERIFY_DELAY_MS)
             val locked = isLockTaskActive()
             isPinned = locked
-            val permitted = getSystemService(DevicePolicyManager::class.java)
-                ?.isLockTaskPermitted(packageName) == true
-            if (!locked && PinPolicy.retryIgnoredPin(permitted, PinPolicy.shouldBePinned(pinInputs(locked)))) {
+            if (!locked && PinPolicy.retryIgnoredPin(isLockTaskPermitted(), PinPolicy.shouldBePinned(pinInputs(locked)))) {
                 Log.w("ScreenPin", "Pin request was ignored by Android; retrying via auto-pin")
                 scheduleAutoPinIfReady()
             }

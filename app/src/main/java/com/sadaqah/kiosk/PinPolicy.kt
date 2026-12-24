@@ -35,8 +35,30 @@ object PinPolicy {
     /** An unpinned kiosk left alone this long pins itself again. */
     const val IDLE_REPIN_MS = 60_000L
 
-    fun idleRepinDue(idleMs: Long, systemLocked: Boolean, shouldBePinned: Boolean): Boolean =
-        !systemLocked && shouldBePinned && idleMs >= IDLE_REPIN_MS
+    /**
+     * Whether this tick of the idle loop asks for the pin again. [triedFor] is
+     * the lastInteractionTime already tried for, so one quiet stretch gets one
+     * request. Only with lock-task permission (see [retryIgnoredPin]), and not
+     * while the delayed auto-pin is waiting: SumUp may still chain into its
+     * next screen, and its touches never reach the kiosk.
+     */
+    fun idleRepinDue(
+        idleMs: Long,
+        lastInteractionTime: Long,
+        triedFor: Long,
+        systemLocked: Boolean,
+        shouldBePinned: Boolean,
+        autoPinPending: Boolean,
+        lockTaskPermitted: Boolean,
+        screensaverJustRan: Boolean,
+    ): Boolean =
+        idleMs >= IDLE_REPIN_MS &&
+            !systemLocked &&
+            shouldBePinned &&
+            !autoPinPending &&
+            lockTaskPermitted &&
+            !screensaverJustRan &&
+            triedFor != lastInteractionTime
 
     /** How long after startLockTask() the real state is read back. */
     const val PIN_VERIFY_DELAY_MS = 3_000L
