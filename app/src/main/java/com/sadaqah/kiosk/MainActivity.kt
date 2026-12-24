@@ -4294,6 +4294,11 @@ fun AppUI(
             onTouch = onResetScreensaver
         )
     } else if (!isNetworkAvailable || !isBluetoothEnabled) {
+        val verifyOperator: (() -> Unit) -> Unit = { onVerified ->
+            authenticateWithBiometrics(context, onVerified) { error ->
+                Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+            }
+        }
         SetupStatusScreen(
             isNetworkAvailable = isNetworkAvailable,
             isBluetoothEnabled = isBluetoothEnabled,
@@ -4302,9 +4307,10 @@ fun AppUI(
             settings = settings,
             showBack = false,
             onBack = {},
-            onConfigureWifi = onReconnectWifi,
-            onEnableBluetooth = onEnableBluetooth,
-            onDisableBluetooth = onDisableBluetooth
+            // Shown to whoever stands in front of the kiosk, so these need the operator.
+            onConfigureWifi = operatorGated(verifyOperator, onReconnectWifi),
+            onEnableBluetooth = operatorGated(verifyOperator, onEnableBluetooth),
+            onDisableBluetooth = operatorGated(verifyOperator, onDisableBluetooth)
         )
     } else {
         DonationGridScreen(
