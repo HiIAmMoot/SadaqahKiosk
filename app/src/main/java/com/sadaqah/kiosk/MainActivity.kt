@@ -1209,13 +1209,9 @@ class MainActivity : FragmentActivity() {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpReader", "Card reader connect failed", errorCode, data)
-                    val userMessage = when {
-                        errorMessage.contains("timeout", ignoreCase = true) -> strings.cardReaderTimeout
-                        errorMessage.contains("not found", ignoreCase = true) -> strings.cardReaderNotFound
-                        errorCode == SumUpAPI.Response.ResultCode.ERROR_NO_CONNECTIVITY -> strings.noConnection
-                        else -> "${strings.connectionFailed}: $errorMessage"
-                    }
-                    Toast.makeText(this, userMessage, Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this, cardReaderFailureMessage(errorMessage, errorCode, strings), Toast.LENGTH_LONG
+                    ).show()
                     val result = restartManager.recordCardReaderFailure()
                     reportRestart(
                         result,
@@ -1233,6 +1229,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             3 -> {
+                // SumUp's screen took the touches, so idle time starts again here.
+                lastInteractionTime = System.currentTimeMillis()
                 if (resultCode == 1 && data != null) {
                     Toast.makeText(this, strings.paymentSuccessful, Toast.LENGTH_SHORT).show()
                     // Broad clear is deliberate here, unlike the login-success
@@ -2105,6 +2103,8 @@ class MainActivity : FragmentActivity() {
             if (step == PaymentGate.Step.Drop) {
                 Log.w("SumUpPayment", "Held payment dropped \u2014 Bluetooth still not up after ${now - queuedAtMs}ms")
                 clearPendingPayment()
+                // So the donor knows nothing was charged and can tap again.
+                Toast.makeText(this@MainActivity, TranslationManager.currentStrings().paymentFailed, Toast.LENGTH_LONG).show()
                 return@launch
             }
             if (!PaymentGate.isSettled(now, paymentReadyAtMs, isBluetoothCycling(), isBluetoothEnabled)) {
