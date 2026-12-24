@@ -23,7 +23,8 @@ object DiagnosticReporter {
         detail: (() -> String?)?,
         affiliateKey: () -> String?,
         append: (TelemetryEvent.Diagnostic) -> Unit,
-        onError: (Throwable) -> Unit = {}
+        onError: (Throwable) -> Unit = {},
+        severity: DiagnosticSeverity? = null
     ) {
         try {
             // settings(), detail() and affiliateKey() are called inside the
@@ -36,7 +37,8 @@ object DiagnosticReporter {
                 kind = kind,
                 occurredAtMs = occurredAtMs,
                 detailJson = detail?.invoke(),
-                affiliateKey = affiliateKey()
+                affiliateKey = affiliateKey(),
+                severity = severity
             )
             if (result is DiagnosticEventResult.Report) {
                 append(result.event)

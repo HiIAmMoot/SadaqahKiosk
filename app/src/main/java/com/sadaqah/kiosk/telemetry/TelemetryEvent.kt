@@ -69,7 +69,8 @@ enum class DiagnosticKind(val wire: String, val severity: DiagnosticSeverity) {
     SUMUP_SESSION_EXPIRED("sumup_session_expired", DiagnosticSeverity.WARN),
     SUMUP_LOGIN("sumup_login", DiagnosticSeverity.INFO),
     SUMUP_SESSION_RESTART("sumup_session_restart", DiagnosticSeverity.WARN),
-    SUMUP_LOGIN_NEEDED("sumup_login_needed", DiagnosticSeverity.ERROR)
+    SUMUP_LOGIN_NEEDED("sumup_login_needed", DiagnosticSeverity.ERROR),
+    CHECKOUT_FAILED("checkout_failed", DiagnosticSeverity.WARN)
 }
 
 /**
@@ -125,7 +126,9 @@ sealed class TelemetryEvent {
         detailJson: String? = null,
         stackTrace: String? = null,
         affiliateKey: String?,
-        override val id: String = UUID.randomUUID().toString()
+        override val id: String = UUID.randomUUID().toString(),
+        /** The kind's own unless one case of it matters less. */
+        val severity: DiagnosticSeverity = kind.severity
     ) : TelemetryEvent() {
         override val table = TelemetryTables.DIAGNOSTICS
 
@@ -152,7 +155,7 @@ sealed class TelemetryEvent {
         override fun addFields(target: JsonObject) {
             target.addProperty("occurred_at", occurredAtIso)
             target.addProperty("kind", kind.wire)
-            target.addProperty("severity", kind.severity.wire)
+            target.addProperty("severity", severity.wire)
             cleanedDetail?.let { target.add("detail", it) }
             if (cleanedStackTrace != null) target.addProperty("stack_trace", cleanedStackTrace)
         }

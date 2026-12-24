@@ -2,6 +2,7 @@ package com.sadaqah.kiosk.telemetry
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import com.sadaqah.kiosk.model.Settings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -145,5 +146,39 @@ class SumUpDiagnosticsTest {
     fun theSecondsSinceATimeAreUnknownWhenItNeverHappened() {
         assertNull(DiagnosticEvents.secondsSince(0L, nowMs = 5_000))
         assertEquals(4L, DiagnosticEvents.secondsSince(1_000L, nowMs = 5_000))
+    }
+
+    @Test
+    fun aDonorCancellingIsInfoAndEveryOtherFailedCheckoutIsAWarning() {
+        fun severity(code: Int, message: String?) =
+            DiagnosticEvents.checkoutSeverity(code, DiagnosticEvents.classifySumUpResult(code, message))
+        assertEquals(DiagnosticSeverity.INFO, severity(2, "Transaction cancelled"))
+        assertEquals(DiagnosticSeverity.WARN, severity(2, "Transaction failed"))
+        assertEquals(DiagnosticSeverity.WARN, severity(6, "Transaction cancelled"))
+    }
+
+    @Test
+    fun theGivenSeverityIsTheOneSent() {
+        val result = DiagnosticEvents.forKind(
+            settings = Settings(analyticsEnabled = true),
+            appVersion = "2.1.0",
+            kind = DiagnosticKind.CHECKOUT_FAILED,
+            occurredAtMs = 0L,
+            severity = DiagnosticSeverity.INFO
+        ) as DiagnosticEventResult.Report
+        val row = parse(result.event.payloadJson())
+        assertEquals("checkout_failed", row["kind"].asString)
+        assertEquals("info", row["severity"].asString)
+    }
+
+    @Test
+    fun atMostTwentyFailedCheckoutsAreReportedAnHour() {
+        val limiter = CheckoutReportLimiter()
+        repeat(20) { assertTrue(limiter.allow(it * 1_000L)) }
+        assertFalse(limiter.allow(20_000L))
+        assertFalse(limiter.allow(60 * 60_000L - 1))
+        // The first one has left the hour.
+        assertTrue(limiter.allow(60 * 60_000L))
+        assertFalse(limiter.allow(60 * 60_000L + 1))
     }
 }

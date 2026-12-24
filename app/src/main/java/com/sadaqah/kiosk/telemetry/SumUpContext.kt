@@ -28,6 +28,24 @@ enum class LoginTrigger {
     val wire: String get() = name.lowercase()
 }
 
+/** At most twenty `checkout_failed` rows in any hour. */
+class CheckoutReportLimiter {
+    private val reportedAt = ArrayDeque<Long>()
+
+    /** @param nowMs a monotonic clock. */
+    fun allow(nowMs: Long): Boolean {
+        while (reportedAt.isNotEmpty() && nowMs - reportedAt.first() >= WINDOW_MS) reportedAt.removeFirst()
+        if (reportedAt.size >= LIMIT) return false
+        reportedAt.addLast(nowMs)
+        return true
+    }
+
+    private companion object {
+        const val LIMIT = 20
+        const val WINDOW_MS = 60 * 60_000L
+    }
+}
+
 /** At most one `sumup_login` row per trigger per ten minutes, so a failing kiosk stays quiet. */
 class LoginReportLimiter {
     private val reportedAt = mutableMapOf<LoginTrigger, Long>()

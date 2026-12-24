@@ -186,7 +186,8 @@ object DiagnosticEvents {
         // Defaults to a fresh id for every other caller; a drained
         // PendingDiagnostic passes its own id so a re-drain after a failed
         // removeDrained() reports the same event id instead of a new one.
-        id: String = java.util.UUID.randomUUID().toString()
+        id: String = java.util.UUID.randomUUID().toString(),
+        severity: DiagnosticSeverity? = null
     ): DiagnosticEventResult {
         val identity = identityOf(settings, appVersion) ?: return DiagnosticEventResult.NotEnabled
         return DiagnosticEventResult.Report(
@@ -196,7 +197,8 @@ object DiagnosticEvents {
                 occurredAtIso = Instant.ofEpochMilli(occurredAtMs).toString(),
                 detailJson = detailJson,
                 affiliateKey = affiliateKey,
-                id = id
+                id = id,
+                severity = severity ?: kind.severity
             )
         )
     }
@@ -367,6 +369,7 @@ object DiagnosticEvents {
         }.toString()
 
     const val SUMUP_CODE_NO_RESULT = -1
+    const val SUMUP_CODE_TRANSACTION_FAILED = 2
     const val SUMUP_CODE_NOT_LOGGED_IN = 8
     const val SUMUP_CODE_CARD_READER_SETTINGS_OFF = 14
     const val SUMUP_CODE_UNKNOWN_TRANSACTION_STATUS = 15
@@ -528,6 +531,14 @@ object DiagnosticEvents {
      *  card_reader_connect_failed it triggers) correlate on the same string. */
     fun pageTimeoutDetail(): String =
         JsonObject().apply { addProperty("closed_by", "pairing_timeout") }.toString()
+
+    /** A donor backing out (SumUp's code 2 with its cancel wording) is no fault. */
+    fun checkoutSeverity(code: Int, cause: SumUpFailureCause): DiagnosticSeverity =
+        if (code == SUMUP_CODE_TRANSACTION_FAILED && cause == SumUpFailureCause.CANCELLED) {
+            DiagnosticSeverity.INFO
+        } else {
+            DiagnosticKind.CHECKOUT_FAILED.severity
+        }
 
     /** As [sumUpFailureDetail]: the vendor's text is added by [withSumUp]. */
     fun checkoutNoReaderDetail(code: Int, cause: SumUpFailureCause): String =

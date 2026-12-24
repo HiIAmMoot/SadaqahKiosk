@@ -594,7 +594,7 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Nineteen kinds, with a fixed severity each. Reference for query authors, not a
+Twenty kinds, with a fixed severity each unless the table says otherwise. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
@@ -608,6 +608,7 @@ constraint.
 | `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `cause`, `closed_by`, context |
 | `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `cause`, `closed_by`, context |
 | `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by`, context |
+| `checkout_failed` | warn, or info when the donor cancelled | A checkout came back without a success; at most 20 an hour | `code`, `cause`, context |
 | `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `cause`, context |
 | `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | `checkout_id`, `amount`, `currency`, context |
 | `checkout_interrupted` | warn | The app started again while a checkout was still open; the donor may have been charged | `checkout_id`, `amount`, `currency`, context |
@@ -811,7 +812,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of nineteen kinds, listed under [Analytics](#analytics) |
+| `kind` | One of twenty kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |

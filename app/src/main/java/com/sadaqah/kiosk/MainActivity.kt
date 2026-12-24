@@ -417,6 +417,7 @@ class MainActivity : FragmentActivity() {
     private var loginSilent = false
     private var loginStartedAt = 0L
     private val loginReportLimiter = LoginReportLimiter()
+    private val checkoutReportLimiter = CheckoutReportLimiter()
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
@@ -1416,6 +1417,22 @@ class MainActivity : FragmentActivity() {
                         else -> "${strings.paymentFailed} ($errorCode)"
                     }
                     Toast.makeText(this, userMessage, Toast.LENGTH_LONG).show()
+                    val snapshot = sumUpSnapshot(data, phase = "checkout")
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
+                    val cause = DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
+                    if (checkoutReportLimiter.allow(SystemClock.elapsedRealtime())) {
+                        reportDiagnostic(
+                            DiagnosticKind.CHECKOUT_FAILED,
+                            detail = {
+                                withSumUp(
+                                    DiagnosticEvents.sumUpFailureDetail(errorCode, cause, closedBy = null),
+                                    snapshot,
+                                    sumUpMessage
+                                )
+                            },
+                            severity = DiagnosticEvents.checkoutSeverity(errorCode, cause)
+                        )
+                    }
                     // isCardReaderConnected (the field) is unusable here: disconnectCardReader()
                     // sets it false from the idle screensaver path and never restores it, so it
                     // reads false in steady state and would fire on every declined card. Ask the
@@ -1424,14 +1441,9 @@ class MainActivity : FragmentActivity() {
                         SumUpAPI.isCardReaderConnected()
                     } catch (t: Throwable) { false }
                     if (!readerPresent) {
-                        val snapshot = sumUpSnapshot(data, phase = "checkout")
-                        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                         reportDiagnostic(DiagnosticKind.CHECKOUT_NO_READER, detail = {
                             withSumUp(
-                                DiagnosticEvents.checkoutNoReaderDetail(
-                                    errorCode,
-                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
-                                ),
+                                DiagnosticEvents.checkoutNoReaderDetail(errorCode, cause),
                                 snapshot,
                                 sumUpMessage
                             )
@@ -4220,7 +4232,8 @@ class MainActivity : FragmentActivity() {
     private fun reportDiagnostic(
         kind: DiagnosticKind,
         detail: (() -> String?)? = null,
-        occurredAtMs: Long = System.currentTimeMillis()
+        occurredAtMs: Long = System.currentTimeMillis(),
+        severity: DiagnosticSeverity? = null
     ) {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -4240,7 +4253,8 @@ class MainActivity : FragmentActivity() {
                     },
                     onError = { t ->
                         Log.e("Telemetry", "diagnostic ${kind.wire} not recorded: ${t::class.java.name}")
-                    }
+                    },
+                    severity = severity
                 )
             }
         }

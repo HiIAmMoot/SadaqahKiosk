@@ -767,6 +767,10 @@ class DiagnosticEventsTest {
     @Test
     fun theMirroredResultCodesMatchTheSdk() {
         assertEquals(
+            com.sumup.merchant.reader.api.SumUpAPI.Response.ResultCode.ERROR_TRANSACTION_FAILED,
+            DiagnosticEvents.SUMUP_CODE_TRANSACTION_FAILED
+        )
+        assertEquals(
             com.sumup.merchant.reader.api.SumUpAPI.Response.ResultCode.ERROR_NOT_LOGGED_IN,
             DiagnosticEvents.SUMUP_CODE_NOT_LOGGED_IN
         )
