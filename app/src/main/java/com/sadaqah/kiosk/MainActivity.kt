@@ -3448,7 +3448,8 @@ class MainActivity : FragmentActivity() {
                 destinationRestoredFromPayload = reporting == ReportingImport.STORED,
                 activated = settings.analyticsActivatedAtMs != 0L,
                 logoApplied = logo != null,
-                logoDecodable = logo?.decodable == true
+                logoDecodable = logo?.decodable == true,
+                ignoredTargetVersion = (imported as? ImportResult.Success)?.ignoredPin
             )
         )
 
@@ -3651,6 +3652,7 @@ class MainActivity : FragmentActivity() {
         val result = SettingsExportFile.parse(jsonString, password)
         if (result !is ImportResult.Success) return result
 
+        val ignoredPin = logIgnoredPin(result.settings)
         settings = SettingsImport.merge(settings, result.settings)
         saveSettings(settings)
         TranslationManager.setLanguage(TranslationManager.fromCode(settings.language))
@@ -3677,7 +3679,11 @@ class MainActivity : FragmentActivity() {
         }
         // Also after a failure: a failed store clears the previous destination.
         if (reporting != ReportingImport.NOT_IN_FILE) refreshAnalyticsSnapshot()
-        return result.copy(reporting = reporting)
+        return result.copy(reporting = reporting, ignoredPin = ignoredPin)
+    }
+
+    private fun logIgnoredPin(imported: Settings): String? = SettingsImport.ignoredPin(imported)?.also {
+        Log.w("SettingsImport", "Update pin $it is older than this app \u2014 kept on latest")
     }
 
     private fun saveTelemetryDestination(url: String, key: String): UrlVerdict = try {
@@ -3693,10 +3699,11 @@ class MainActivity : FragmentActivity() {
     fun importSettingsOnly(jsonString: String): ImportResult {
         val result = SettingsExportFile.parseSettingsOnly(jsonString)
         if (result !is ImportResult.Success) return result
+        val ignoredPin = logIgnoredPin(result.settings)
         settings = SettingsImport.merge(settings, result.settings)
         saveSettings(settings)
         TranslationManager.setLanguage(TranslationManager.fromCode(settings.language))
-        return result
+        return result.copy(ignoredPin = ignoredPin)
     }
 
     fun authenticateWithBiometrics(context: Context, onSuccess: () -> Unit, onError: (String) -> Unit) {

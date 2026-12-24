@@ -1,5 +1,8 @@
 package com.sadaqah.kiosk.model
 
+import com.sadaqah.kiosk.BuildConfig
+import com.sadaqah.kiosk.update.SemVer
+
 /**
  * Merges an imported configuration onto this device's current settings.
  *
@@ -10,7 +13,26 @@ package com.sadaqah.kiosk.model
  * machine that restarts a lot.
  */
 object SettingsImport {
-    fun merge(current: Settings, imported: Settings): Settings = imported.copy(
+    /**
+     * The file's pinned update version when this build is already newer, or null. Android
+     * refuses a silent downgrade, so such a pin is not taken over.
+     */
+    fun ignoredPin(imported: Settings, installedVersion: String = BuildConfig.VERSION_NAME): String? {
+        val pin = SemVer.parse(imported.autoUpdateTargetVersion) ?: return null
+        val installed = SemVer.parse(installedVersion) ?: return null
+        return imported.autoUpdateTargetVersion.takeIf { pin < installed }
+    }
+
+    fun merge(
+        current: Settings,
+        imported: Settings,
+        installedVersion: String = BuildConfig.VERSION_NAME
+    ): Settings = imported.copy(
+        autoUpdateTargetVersion = if (ignoredPin(imported, installedVersion) == null) {
+            imported.autoUpdateTargetVersion
+        } else {
+            "latest"
+        },
         // Minted once per device on first run. Never travels in an export.
         installId = current.installId,
         // `kioskCode` deliberately DOES travel — a tablet swapped into an

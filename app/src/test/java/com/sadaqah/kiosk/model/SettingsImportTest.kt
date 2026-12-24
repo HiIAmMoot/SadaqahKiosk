@@ -172,4 +172,24 @@ class SettingsImportTest {
         val merged = SettingsImport.merge(Settings(testMode = true), Settings(testMode = false))
         assertFalse(merged.testMode)
     }
+
+    private fun pinned(target: String) = SettingsImport.merge(
+        Settings(), Settings(autoUpdateTargetVersion = target), installedVersion = "2.1.0"
+    ).autoUpdateTargetVersion
+
+    /** A silent downgrade can't be installed, so such a pin would only hold the kiosk back. */
+    @Test
+    fun aPinOlderThanTheInstalledVersionIsImportedAsLatest() {
+        assertEquals("latest", pinned("1.4.1"))
+        assertEquals("latest", pinned("v2.0.2"))
+        assertEquals("1.4.1", SettingsImport.ignoredPin(Settings(autoUpdateTargetVersion = "1.4.1"), "2.1.0"))
+    }
+
+    @Test
+    fun aPinAtOrAboveTheInstalledVersionIsKept() {
+        assertEquals("2.1.0", pinned("2.1.0"))
+        assertEquals("2.2.0", pinned("2.2.0"))
+        assertEquals("latest", pinned("latest"))
+        assertNull(SettingsImport.ignoredPin(Settings(autoUpdateTargetVersion = "2.1.0"), "2.1.0"))
+    }
 }

@@ -33,7 +33,9 @@ data class ProvisioningResult(
     /** Separate from [logoApplied] because copying bytes proves nothing about
      *  them: LogoColorExtractor.decode returns null and merely logs on a
      *  corrupt image, so a kiosk can report a logo applied and render none. */
-    val logoDecodable: Boolean = false
+    val logoDecodable: Boolean = false,
+    /** The payload's update pin, left at "latest" because this app is already newer. */
+    val ignoredTargetVersion: String? = null
 ) {
     fun toJson(): String = Gson().toJson(this)
 

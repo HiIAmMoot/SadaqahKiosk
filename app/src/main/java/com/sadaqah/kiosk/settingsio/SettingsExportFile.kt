@@ -14,7 +14,9 @@ sealed class ImportResult {
         val settings: Settings,
         val secrets: Map<String, String>,
         /** Filled in when the import is applied, not by parsing. */
-        val reporting: ReportingImport = ReportingImport.NOT_IN_FILE
+        val reporting: ReportingImport = ReportingImport.NOT_IN_FILE,
+        /** The file's update pin, left out because it is older than this app. Filled in like [reporting]. */
+        val ignoredPin: String? = null
     ) : ImportResult()
     /** The file carries encrypted secrets and no password was supplied. */
     data object PasswordRequired : ImportResult()
