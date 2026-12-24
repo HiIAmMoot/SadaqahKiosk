@@ -2147,8 +2147,21 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Back to real payments. The maintenance that follows logs SumUp in again. */
+    private fun endTestMode() {
+        Log.w("TestMode", "Switching test mode off for the night")
+        onSettingsChange(settings.copy(testMode = false))
+        isLoggedIn = false
+        isCardReaderConnected = false
+        // So a login that cannot happen now is retried.
+        autoLoginPending = affiliateKey.isNotBlank()
+    }
+
     /** One night's maintenance, run while new payments are held. */
     private suspend fun runNightlyMaintenance() {
+        // Left on by mistake it would thank donors for money that was never taken.
+        if (settings.testMode) endTestMode()
+
         // Owed from here: any way out of tonight without a restart leaves it for the idle loop.
         if (!settings.testMode) sessionRefreshPending = true
 

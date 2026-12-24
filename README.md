@@ -148,6 +148,7 @@ adb shell dpm remove-active-admin com.sadaqah.kiosk/.KioskDeviceAdminReceiver
 | Connect Card Reader                         | Pairs the SumUp reader (must be logged in first)             |
 | Islamic Blessing when donating              | Toggle between Arabic بارك الله فيكم and localised "thank you" |
 | Export / Import Settings                    | Back up or copy settings between devices as JSON. Secrets are encrypted under a password you choose at export time |
+| Test Mode                                   | Simulates payments and skips the unlock prompt, with a TEST MODE banner on the donation screen. Switches itself off at the nightly maintenance |
 | Analytics & reporting                       | Off by default. Optionally reports donation totals, kiosk faults and the kiosk's name to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
 | Reset App                                   | Clears all stored data and restarts (double-tap to confirm)  |
 
