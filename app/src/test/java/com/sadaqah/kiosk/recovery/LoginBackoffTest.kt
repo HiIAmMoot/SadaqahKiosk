@@ -1,0 +1,44 @@
+package com.sadaqah.kiosk.recovery
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class LoginBackoffTest {
+
+    private val minute = 60_000L
+    private val backoff = LoginBackoff()
+
+    private fun due(atMinute: Long, waiting: Boolean = true, mayRun: Boolean = true) =
+        backoff.due(nowMs = atMinute * minute, waiting = waiting, mayRun = mayRun)
+
+    @Test
+    fun retriesAfterFiveThenTenThenFifteenMinutesAndThenEveryFifteen() {
+        assertFalse(due(0))
+        assertFalse(due(4))
+        assertTrue(due(5))
+        assertFalse(due(14))
+        assertTrue(due(15))
+        assertFalse(due(29))
+        assertTrue(due(30))
+        assertFalse(due(44))
+        assertTrue(due(45))
+    }
+
+    @Test
+    fun aRetryThatCannotRunYetRunsAsSoonAsItCan() {
+        due(0)
+        assertFalse(due(7, mayRun = false))
+        assertTrue(due(8))
+    }
+
+    @Test
+    fun nothingToWaitForStartsTheBackoffOver() {
+        due(0)
+        assertTrue(due(5))
+        assertFalse(due(6, waiting = false))
+        assertFalse(due(20))
+        assertFalse(due(24))
+        assertTrue(due(25))
+    }
+}

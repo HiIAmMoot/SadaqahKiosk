@@ -97,6 +97,8 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
+/** How long the screen must be untouched before the app retries a login by itself. */
+private const val LOGIN_RETRY_IDLE_MS = 60_000L
 private const val PENDING_CHECKOUT_KEY = "pending_checkout"
 /** Hash of the destination the activation belongs to. */
 private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
@@ -198,6 +200,7 @@ class MainActivity : FragmentActivity() {
     private var silentLoginWatchdogJob: Job? = null
     private var loginRetryJob: Job? = null
     private var loginInFlight = false
+    private val loginBackoff = LoginBackoff()
     private var firstFrameDone = false
     private var loginClosedForOutage = false
     /** The nightly maintenance loop (02:00-02:30). Held so there is exactly one of it
@@ -878,6 +881,8 @@ class MainActivity : FragmentActivity() {
                             lastInteractionTime = System.currentTimeMillis()
                         }
 
+                        retryLoginWhenDue()
+
                         val onDonationScreen = isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null
                         if (onDonationScreen || isScreensaverActive) {
                             prepareCounter++
@@ -1354,6 +1359,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
+    /** Called from the idle loop: a logged-out kiosk keeps trying on a [LoginBackoff]. */
+    private fun retryLoginWhenDue() {
+        val due = loginBackoff.due(
+            nowMs = SystemClock.elapsedRealtime(),
+            waiting = !settings.testMode && !isLoggedIn && autoLoginPending,
+            // Not while someone may be working the screen, or another login is under way.
+            mayRun = isNetworkAvailable && !loginInFlight && firstFrameDone && !isEditingSettings &&
+                maintenanceReason == null &&
+                System.currentTimeMillis() - lastInteractionTime >= LOGIN_RETRY_IDLE_MS
+        )
+        if (!due) return
+        Log.i("SumUpLogin", "Still logged out \u2014 trying the silent login again")
+        lifecycleScope.launch {
+            silentLoginAttempt()
+            if (isLoggedIn) prepareCardReader()
+        }
+    }
+
     /**
      * A silent login that waits for SumUp's answer, with one retry. Callers hold the
      * maintenance screen up around it.
@@ -1372,7 +1395,16 @@ class MainActivity : FragmentActivity() {
         val pending = CompletableDeferred<LoginOutcome>()
         silentLoginResult?.complete(LoginOutcome.Interrupted)
         silentLoginResult = pending
-        authenticate(affiliateKey, silent = true)
+        try {
+            authenticate(affiliateKey, silent = true)
+        } catch (t: Throwable) {
+            Log.e("SumUpLogin", "Silent login did not start: ${t::class.java.name}: ${t.message}")
+            if (silentLoginResult === pending) silentLoginResult = null
+            countSilentLoginTimeout()
+            isLoggedIn = false
+            autoLoginPending = true
+            return LoginOutcome.Failed
+        }
         // Test mode logs in on the spot and launches nothing.
         if (settings.testMode) pending.complete(LoginOutcome.Success)
         var outcome = withTimeoutOrNull(SilentLogin.RESULT_TIMEOUT_MS) { pending.await() }
