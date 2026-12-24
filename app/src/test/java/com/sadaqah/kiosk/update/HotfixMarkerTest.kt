@@ -32,12 +32,12 @@ class HotfixMarkerTest {
     @Test
     fun releaseInfoReadsTheMarkerFromItsBody() {
         val release = ReleaseInfo(
-            tag = "v2.0.4",
-            version = SemVer(2, 0, 4),
-            name = "2.0.4",
+            tag = "v2.1.0",
+            version = SemVer(2, 1, 0),
+            name = "2.1.0",
             body = "Notes\nHotfix: yes",
             publishedAtIso = "2026-12-24T00:00:00Z",
-            apkUrl = "https://example.invalid/2.0.4.apk",
+            apkUrl = "https://example.invalid/2.1.0.apk",
             apkSizeBytes = 1L
         )
         assertTrue(release.isHotfix)

@@ -316,13 +316,13 @@ End-to-end:
 
 Put a line reading `Hotfix: yes` in the GitHub release notes (on its own, any capitalisation) to have kiosks on **Latest** install it at the next nightly window, without waiting out the grace period.
 
-- Only kiosks already running 2.0.4 or later read the line. Older ones keep to the normal grace period.
+- Only kiosks already running 2.1.0 or later read the line. Older ones keep to the normal grace period.
 - Auto-update still has to be on.
 - Pre-releases are never installed automatically, with or without the line.
 
 Before you publish a hotfix:
 
-- **Test it on one kiosk first.** Publish it as a [preview](#preview-releases), pin that kiosk to the version in **Settings**, and only publish it as Latest once it works there. After that, every kiosk on 2.0.4 or later that follows Latest installs it the same night.
+- **Test it on one kiosk first.** Publish it as a [preview](#preview-releases), pin that kiosk to the version in **Settings**, and only publish it as Latest once it works there. After that, every kiosk on 2.1.0 or later that follows Latest installs it the same night.
 - **Mark the next release too if it follows closely.** If a normal release comes out while some kiosks may not have the hotfix yet, give it the `Hotfix: yes` line as well. Kiosks only go to the newest release, so the ones that missed the hotfix would otherwise wait the full grace period again.
 
 Preflight gates that block any install path:
@@ -376,7 +376,7 @@ If you're migrating from this repository to a fork signed with a different keyst
 
 Android's `PackageInstaller` refuses silent downgrades for non-platform-signed callers. That includes the watchdog rollback path. To keep the kiosk recoverable, the project uses this rule:
 
-**All releases sharing the same `major.minor` share the same `versionCode`. Only bump `versionCode` when you cut a new minor or major — and for a new minor, only once it is stable.**
+**All releases sharing the same major version share the same `versionCode`. Bump `versionCode` only for a new major.**
 
 A `-preview` on a new minor track keeps the **previous** track's `versionCode`. So `1.4.0-preview` ships on 15, alongside `1.3.x`.
 
@@ -390,6 +390,8 @@ This looks like a violation of the rule above and is the point. A preview is the
 | `1.4.0-preview`            | 15          | Stays on the old track so the watchdog can still roll a broken preview back to `1.3.x`.              |
 | `1.4.0`, `1.4.1`, …        | 15          | The exception above: a failing `1.4.0` can still roll back to the `1.3.x` it replaced.              |
 | `1.5.0`, `1.5.1`, …        | 16          | Back to the rule, from the stable cut onward.                                                        |
+| `2.0.x`                    | 16          |                                                                                                      |
+| `2.1.x`                    | 16          |                                                                                                      |
 
 Why it matters:
 - **Watchdog rollback works** when a crashing update has the same versionCode as the backup APK. If a patch in the same minor track is broken, the watchdog can recover the kiosk autonomously.
