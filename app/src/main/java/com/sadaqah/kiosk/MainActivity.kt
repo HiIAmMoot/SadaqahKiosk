@@ -1289,9 +1289,16 @@ class MainActivity : FragmentActivity() {
                     }
                     showThankYouScreen()
                 } else {
-                    pendingCheckouts.discard()
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    // Money may have moved: no donation record and no replay, but leave a
+                    // trail to check against SumUp's dashboard.
+                    if (errorCode == SumUpAPI.Response.ResultCode.ERROR_UNKNOWN_TRANSACTION_STATUS) {
+                        pendingCheckouts.peek()?.let {
+                            reportCheckout(DiagnosticKind.CHECKOUT_STATUS_UNKNOWN, it)
+                        }
+                    }
+                    pendingCheckouts.discard()
                     logSumUpFailure("SumUpPayment", "Payment failed", errorCode, data)
 
                     val userMessage = when (errorCode) {
@@ -2229,7 +2236,7 @@ class MainActivity : FragmentActivity() {
         }
 
         val record = PendingCheckout(
-            id = java.util.UUID.randomUUID().toString(),
+            id = PendingCheckout.newId(),
             amountPlain = amount,
             currency = settings.currency,
             startedAtMs = System.currentTimeMillis()
@@ -2260,6 +2267,12 @@ class MainActivity : FragmentActivity() {
         // Set after the launch, so a checkout that never started blocks nothing.
         openCheckout.opened()
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
+    }
+
+    /** A checkout whose money may have moved without a donation record. */
+    private fun reportCheckout(kind: DiagnosticKind, checkout: PendingCheckout) {
+        Log.w("SumUpPayment", "${kind.wire}: ${checkout.id}, ${checkout.amountPlain} ${checkout.currency}")
+        reportDiagnostic(kind, detail = { checkout.diagnosticDetail() })
     }
 
     private fun onCheckoutResultLost() {

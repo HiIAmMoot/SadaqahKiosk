@@ -1,7 +1,10 @@
 package com.sadaqah.kiosk
 
 import org.junit.Assert.assertEquals
+import com.google.gson.JsonParser
+import com.sadaqah.kiosk.telemetry.TelemetryRedactor
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,6 +15,22 @@ class PendingCheckoutTest {
     private fun store() = PendingCheckoutStore(read = { saved }, write = { saved = it })
 
     private val checkout = PendingCheckout("id-1", "12.50", "GBP", startedAtMs = 1_000)
+
+    /** It goes out in a diagnostic, so it can be looked up in SumUp's dashboard. */
+    @Test
+    fun aNewIdReadsBackFromATelemetryRowAsItWas() {
+        val id = PendingCheckout.newId()
+        assertEquals(id, TelemetryRedactor.scrub(id, affiliateKey = null))
+        assertNotEquals(id, PendingCheckout.newId())
+    }
+
+    @Test
+    fun theDiagnosticNamesTheCheckoutTheAmountAndTheCurrency() {
+        val detail = JsonParser.parseString(checkout.diagnosticDetail()).asJsonObject
+        assertEquals("id-1", detail.get("checkout_id").asString)
+        assertEquals("12.50", detail.get("amount").asString)
+        assertEquals("GBP", detail.get("currency").asString)
+    }
 
     @Test
     fun theRecordOutlivesTheObjectThatWroteIt() {

@@ -2,6 +2,7 @@ package com.sadaqah.kiosk
 
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import java.util.UUID
 
 /**
  * @notice The checkout that is out with SumUp, kept on disk until its result is in.
@@ -18,7 +19,19 @@ data class PendingCheckout(
     fun stillOpen(recreated: Boolean, nowMs: Long): Boolean =
         recreated && nowMs - startedAtMs < STALE_AFTER_MS
 
+    /** What a diagnostic carries so this checkout can be looked up in SumUp's dashboard. */
+    fun diagnosticDetail(): String =
+        JsonObject().apply {
+            addProperty("checkout_id", id)
+            addProperty("amount", amountPlain)
+            addProperty("currency", currency)
+        }.toString()
+
     companion object {
+        /** SumUp's foreign transaction id. Under 32 characters, or the telemetry redactor
+         *  takes it for a secret and blanks it. */
+        fun newId(): String = UUID.randomUUID().toString().replace("-", "").take(24)
+
         /** A result this late is taken to be lost. */
         const val STALE_AFTER_MS = 10 * 60_000L
     }

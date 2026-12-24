@@ -590,7 +590,7 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Twelve kinds, with a fixed severity each. Reference for query authors, not a
+Fourteen kinds, with a fixed severity each. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
@@ -602,6 +602,7 @@ constraint.
 | `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
 | `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `message` |
 | `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | none |
+| `checkout_status_unknown` | warn | SumUp could not say whether the payment went through (code 15) | `checkout_id`, `amount`, `currency` |
 | `bluetooth_watchdog_fired` | warn | The watchdog switched Bluetooth back on | `off_ms` |
 | `network_outage` | warn | An outage exceeded the configured threshold | `downtime_ms`, `threshold_ms` |
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |
@@ -788,7 +789,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of twelve kinds, listed under [Analytics](#analytics) |
+| `kind` | One of fourteen kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |
@@ -845,7 +846,9 @@ The trace is then truncated to 8 KB.
 ### SumUp transaction identifiers
 
 The app never reads a SumUp transaction code. No field carries one and nothing in
-this repository constructs an event containing one.
+this repository constructs an event containing one. `checkout_id` in the checkout
+diagnostics is the kiosk's own random id, which it hands to SumUp as the foreign
+transaction id so a payment can be looked up in SumUp's dashboard.
 
 We stop short of saying it can never appear. Three diagnostic kinds forward the
 SumUp SDK's own error message into `detail` after redaction, and the redactor's
