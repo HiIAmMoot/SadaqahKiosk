@@ -725,6 +725,8 @@ class MainActivity : FragmentActivity() {
             SadaqahKioskTheme {
                 LaunchedEffect(Unit) {
                     var prepareCounter = 0
+                    // lastInteractionTime of the quiet stretch already re-pinned for.
+                    var idleRepinTried = 0L
                     while (true) {
                         delay(10000L) // Check every 10 seconds
                         val idleTime = System.currentTimeMillis() - lastInteractionTime
@@ -743,6 +745,19 @@ class MainActivity : FragmentActivity() {
                             // and catches a pin Android dropped.
                             manualUnpinHold = false
                             ensurePinned("screensaver")
+                        }
+
+                        // One try per quiet stretch: on a plain install an ignored
+                        // request is Android's "pin this app?" dialog, which must
+                        // not come back every tick.
+                        val locked = isLockTaskActive()
+                        if (locked) {
+                            idleRepinTried = 0L
+                        } else if (idleRepinTried != lastInteractionTime &&
+                            PinPolicy.idleRepinDue(idleTime, locked, PinPolicy.shouldBePinned(pinInputs(locked)))
+                        ) {
+                            idleRepinTried = lastInteractionTime
+                            ensurePinned("idle")
                         }
 
                         // Inactivity bounce: after 5 min of no interaction on either
@@ -1217,7 +1232,8 @@ class MainActivity : FragmentActivity() {
     /**
      * Brings [isPinned] in line with Android and relocks when nothing is
      * deliberately keeping the kiosk unpinned. Called at fixed moments (resume,
-     * screensaver, nightly, auto-pin timer, network back), not on a timer.
+     * screensaver, nightly, auto-pin timer, network back) and after a minute
+     * without a touch.
      */
     fun ensurePinned(reason: String) {
         val locked = isLockTaskActive()

@@ -32,6 +32,12 @@ object PinPolicy {
 
     fun needsPin(i: Inputs): Boolean = shouldBePinned(i) && !i.systemLocked
 
+    /** An unpinned kiosk left alone this long pins itself again. */
+    const val IDLE_REPIN_MS = 60_000L
+
+    fun idleRepinDue(idleMs: Long, systemLocked: Boolean, shouldBePinned: Boolean): Boolean =
+        !systemLocked && shouldBePinned && idleMs >= IDLE_REPIN_MS
+
     /** How long after startLockTask() the real state is read back. */
     const val PIN_VERIFY_DELAY_MS = 3_000L
 

@@ -95,4 +95,35 @@ class PinPolicyTest {
     fun theLoginScreenClosesAfterTenMinutes() {
         assertEquals(10 * 60 * 1000L, PinPolicy.LOGIN_SCREEN_TIMEOUT_MS)
     }
+
+    @Test
+    fun aKioskLeftAloneForAMinuteIsDueForRepin() {
+        assertTrue(PinPolicy.idleRepinDue(60_000L, systemLocked = false, shouldBePinned = true))
+        assertTrue(PinPolicy.idleRepinDue(3_600_000L, systemLocked = false, shouldBePinned = true))
+    }
+
+    @Test
+    fun aRecentTouchPutsTheRepinOff() {
+        assertFalse(PinPolicy.idleRepinDue(59_999L, systemLocked = false, shouldBePinned = true))
+    }
+
+    @Test
+    fun aPinnedKioskIsNotRepinned() {
+        assertFalse(PinPolicy.idleRepinDue(60_000L, systemLocked = true, shouldBePinned = true))
+    }
+
+    /** Pairing, system settings, an update or a manual unpin still keep it open. */
+    @Test
+    fun aDeliberatelyUnpinnedKioskIsLeftAlone() {
+        for (inputs in listOf(
+            idleUnlocked.copy(pairingActive = true),
+            idleUnlocked.copy(systemSettingsOpen = true),
+            idleUnlocked.copy(updating = true),
+            idleUnlocked.copy(manualUnpinHold = true),
+        )) {
+            assertFalse(
+                PinPolicy.idleRepinDue(60_000L, false, PinPolicy.shouldBePinned(inputs))
+            )
+        }
+    }
 }
