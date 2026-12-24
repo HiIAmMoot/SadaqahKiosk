@@ -242,6 +242,12 @@ class SettingsExportFileTest {
         success(SettingsExportFile.parse("""{"settings":{"kioskName":null,"logoUri":null}}""", null))
     }
 
+    /** A field this build does not know, from a newer export, never reaches Settings. */
+    @Test
+    fun `a null in a field this build does not know is ignored`() {
+        success(SettingsExportFile.parse("""{"settings":{"someLaterSetting":null,"currency":"GBP"}}""", null))
+    }
+
     @Test
     fun aNumberOutsideItsRangeIsMalformed() {
         listOf(

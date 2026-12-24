@@ -132,7 +132,8 @@ class DonationHistory(
             val obj = JsonParser.parseString(trimmed).asJsonObject
             val t = obj.get("t")?.asLong ?: return null
             val a = obj.get("a")?.asString ?: return null
-            Entry(t, BigDecimal(a), obj.get("c")?.asString ?: legacyCurrency())
+            val currency = obj.get("c")?.takeUnless { it.isJsonNull }?.asString
+            Entry(t, BigDecimal(a), currency ?: legacyCurrency())
         } catch (_: Exception) {
             null
         }

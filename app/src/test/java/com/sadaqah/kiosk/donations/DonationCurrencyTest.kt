@@ -41,6 +41,18 @@ class DonationCurrencyTest {
         assertEquals("EUR", entries[1].currency)
     }
 
+    @Test
+    fun anExplicitNullCurrencyReadsLikeAMissingOne() {
+        val dir = temp.newFolder()
+        File(dir, "donations").mkdirs()
+        File(dir, "donations/donations.2023.jsonl")
+            .writeText("""{"t":$now,"a":"5.00","c":null}""" + "\n")
+
+        val entries = DonationHistory(dir, legacyCurrency = { "GBP" }).readAll()
+
+        assertEquals(listOf("GBP"), entries.map { it.currency })
+    }
+
     /** No kiosk has changed currency before this, so old lines are in the one configured
      *  when the app was upgraded, whatever is configured now. */
     @Test

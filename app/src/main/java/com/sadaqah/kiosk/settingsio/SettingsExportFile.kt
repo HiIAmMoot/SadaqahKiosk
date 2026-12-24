@@ -48,6 +48,9 @@ object SettingsExportFile {
      *  Gson will put an explicit null into it anyway. */
     private val OPTIONAL_FIELDS = setOf("logoUri", "kioskName")
 
+    /** The fields this build reads. Gson skips any other name in a file. */
+    private val SETTINGS_FIELDS = Settings::class.java.declaredFields.map { it.name }.toSet()
+
     /**
      * Builds an export JSON with settings and optionally encrypted secrets.
      * Secrets are omitted entirely when no password is supplied, preventing plaintext leakage.
@@ -153,7 +156,7 @@ object SettingsExportFile {
     private fun readSettings(root: JsonObject): Settings? = try {
         val element = root.get("settings") ?: return null
         val missing = element.asJsonObject.entrySet()
-            .any { (name, value) -> value.isJsonNull && name !in OPTIONAL_FIELDS }
+            .any { (name, value) -> value.isJsonNull && name in SETTINGS_FIELDS && name !in OPTIONAL_FIELDS }
         if (missing) {
             null
         } else {

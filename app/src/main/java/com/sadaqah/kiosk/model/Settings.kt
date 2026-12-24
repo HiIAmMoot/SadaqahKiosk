@@ -39,10 +39,9 @@ data class Settings(
     // Credentials are deliberately NOT here — they live in TelemetryCredentials so
     // they never reach the settings JSON except through the encrypted export path.
     val analyticsEnabled: Boolean = false,
-    /** Wall-clock instant this kiosk first successfully reported: stamped once,
-     *  the first time "Test connection" succeeds. 0 = never. Never overwritten
-     *  after that, so it answers "when did this kiosk start reporting", not
-     *  "is it currently reporting". */
+    /** Wall-clock instant "Test connection" first succeeded for the destination
+     *  now configured, and what lets flushes run. 0 = not activated. Later tests
+     *  keep it; saving a different URL or key sets it back to 0. */
     val analyticsActivatedAtMs: Long = 0L,
     val analyticsPrivacyPolicyUrl: String = "",
     val analyticsTermsUrl: String = "",
