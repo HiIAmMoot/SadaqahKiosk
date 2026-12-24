@@ -159,7 +159,12 @@ internal const val INSTALL_HOLD_MAX_MS = (UpdateWatchdogDecision.MAX_PENDING_CHE
  * Waits while a committed install without a status may still replace this process, so no
  * payment starts that it would cut off.
  */
-internal suspend fun holdForInstall(pending: () -> Boolean, sleep: suspend (Long) -> Unit) {
+internal suspend fun holdForInstall(
+    pending: () -> Boolean,
+    sleep: suspend (Long) -> Unit,
+    cover: suspend () -> Unit = {}
+) {
+    if (pending()) cover()
     var waited = 0L
     while (waited < INSTALL_HOLD_MAX_MS && pending()) {
         sleep(INSTALL_HOLD_POLL_MS)
@@ -196,6 +201,8 @@ class UpdateManager(
     private val persistSettings: ((Settings) -> Settings) -> Unit,
     private val onNotification: (UpdateNotification) -> Unit,
     private val prepareForInstall: () -> Unit = {},
+    /** Hides again what [prepareForInstall] brought up, while an unconfirmed install is waited out. */
+    private val coverForHold: () -> Unit = {},
     /** True while a donor's payment is queued or open; nothing is installed over it. */
     private val paymentBusy: () -> Boolean = { false },
     /** Null when the releases could not be read. A parameter so a test can fail the request. */
@@ -627,7 +634,8 @@ class UpdateManager(
                     // with it, unless the install replaces this process first.
                     holdForInstall(
                         pending = { UpdateWatchdogReceiver.isInstallPending(context) },
-                        sleep = { delay(it) }
+                        sleep = { delay(it) },
+                        cover = { withContext(Dispatchers.Main) { coverForHold() } }
                     )
                     state = UpdateState.Idle
                     withContext(Dispatchers.Main) { onFinishInstall() }

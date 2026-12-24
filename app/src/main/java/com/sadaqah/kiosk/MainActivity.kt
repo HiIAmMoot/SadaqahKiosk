@@ -810,6 +810,7 @@ class MainActivity : FragmentActivity() {
             },
             onNotification = { n -> showUpdateNotification(n) },
             prepareForInstall = { prepareForSelfUpdate() },
+            coverForHold = { hideSystemBars() },
             paymentBusy = { paymentBusy() }
         )
 

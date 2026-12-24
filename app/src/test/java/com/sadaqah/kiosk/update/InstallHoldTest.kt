@@ -28,4 +28,18 @@ class InstallHoldTest {
         holdForInstall(pending = { false }, sleep = sleep)
         assertEquals(0L, waited)
     }
+
+    @Test
+    fun theScreenIsCoveredOnceBeforeTheWait() = runBlocking {
+        val coveredAt = mutableListOf<Long>()
+        holdForInstall(pending = { waited < 180_000L }, sleep = sleep, cover = { coveredAt += waited })
+        assertEquals(listOf(0L), coveredAt)
+    }
+
+    @Test
+    fun withNothingToWaitForTheScreenIsLeftAlone() = runBlocking {
+        var covered = false
+        holdForInstall(pending = { false }, sleep = sleep, cover = { covered = true })
+        assertEquals(false, covered)
+    }
 }
