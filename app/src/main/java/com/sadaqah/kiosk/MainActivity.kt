@@ -47,6 +47,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
 import com.sadaqah.kiosk.model.migrateScreensaverIdle
+import com.sadaqah.kiosk.model.shouldRunScreensaverMigration
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.model.SettingsBootstrap
 import com.sadaqah.kiosk.model.SettingsImport
@@ -619,8 +620,13 @@ class MainActivity : FragmentActivity() {
         }
 
         // Migration: the screensaver default moved from 10 minutes to an hour.
-        // Runs once, so 600 chosen by hand or imported later is left alone.
-        if (!prefs.getBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, false)) {
+        // Runs once, on the first start with saved settings, so 600 chosen by
+        // hand or imported after that is left alone.
+        if (shouldRunScreensaverMigration(
+                hasSavedJson = json != null,
+                alreadyMigrated = prefs.getBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, false),
+            )
+        ) {
             val saved = settings.screensaverIdleTimeoutSec
                 .takeIf { json?.contains("\"screensaverIdleTimeoutSec\"") == true }
             val idleSec = migrateScreensaverIdle(saved)

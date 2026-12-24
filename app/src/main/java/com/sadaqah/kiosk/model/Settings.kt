@@ -87,3 +87,11 @@ data class Settings(
  */
 fun migrateScreensaverIdle(savedSec: Int?): Int =
     if (savedSec == null || savedSec == 600) 3600 else savedSec
+
+/**
+ * Only saved settings are migrated, and only once. Provisioning starts a new
+ * tablet before pushing its payload; using up the marker on that empty start
+ * would leave a 10 minutes imported afterwards in place.
+ */
+fun shouldRunScreensaverMigration(hasSavedJson: Boolean, alreadyMigrated: Boolean): Boolean =
+    hasSavedJson && !alreadyMigrated
