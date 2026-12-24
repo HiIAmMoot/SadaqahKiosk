@@ -93,6 +93,13 @@ fun resolveUpdateTarget(eligible: List<ReleaseInfo>, pinned: SemVer?): TargetRes
     return TargetResolution(eligible.firstOrNull { it.version == pinned })
 }
 
+/** Runs [start] unless a payment is in progress. Returns whether it ran. */
+internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
+    if (paymentBusy()) return false
+    start()
+    return true
+}
+
 fun parseGitHubRepoUrl(url: String): RepoCoords? {
     val cleaned = url.trim().removeSuffix("/").removeSuffix(".git")
     val regex = Regex("^https?://(?:www\\.)?github\\.com/([^/\\s]+)/([^/\\s]+)$")
@@ -121,7 +128,9 @@ class UpdateManager(
      *  it runs, so only the field this class means to change is changed. */
     private val persistSettings: ((Settings) -> Settings) -> Unit,
     private val onNotification: (UpdateNotification) -> Unit,
-    private val prepareForInstall: () -> Unit = {}
+    private val prepareForInstall: () -> Unit = {},
+    /** True while a donor's payment is queued or open; nothing is installed over it. */
+    private val paymentBusy: () -> Boolean = { false }
 ) {
     // @Volatile because persistSettings now writes this from Dispatchers.Default
     // as well as from the main thread. Each scope.launch already supplies a
@@ -454,7 +463,17 @@ class UpdateManager(
             }
 
             state = UpdateState.ReadyToInstall(target, apkFile.absolutePath)
-            withContext(Dispatchers.Main) { onStartInstall(target) }
+            // Checked and claimed in one main-thread step: onStartInstall covers the
+            // donation grid, so no payment can start after it.
+            val claimed = withContext(Dispatchers.Main) {
+                claimInstall(paymentBusy) { onStartInstall(target) }
+            }
+            if (!claimed) {
+                Log.w("UpdateManager", "Payment in progress — install of v${target.version} deferred")
+                state = UpdateState.Idle
+                withContext(Dispatchers.Main) { onFinishInstall() }
+                return
+            }
             state = UpdateState.Installing(target)
 
             backup.saveCurrentApk()

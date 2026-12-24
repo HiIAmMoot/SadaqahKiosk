@@ -19,7 +19,7 @@ object PaymentGate {
     /** How often a queued payment checks whether it can start. */
     const val POLL_MS = 200L
 
-    enum class Decision { StartNow, Queue, Ignore }
+    enum class Decision { StartNow, Queue, Ignore, Held }
 
     /** What a tapped amount does. */
     fun decide(
@@ -27,11 +27,22 @@ object PaymentGate {
         readyAtMs: Long,
         bluetoothCycling: Boolean,
         pendingExists: Boolean,
+        maintenanceHold: Boolean = false,
     ): Decision = when {
+        maintenanceHold -> Decision.Held
         pendingExists -> Decision.Ignore
         isSettled(nowMs, readyAtMs, bluetoothCycling) -> Decision.StartNow
         else -> Decision.Queue
     }
+
+    /** Whether the reader may be woken. Never during a checkout, which is using it. */
+    fun mayPrepare(
+        testMode: Boolean,
+        loggedIn: Boolean,
+        readerConnected: Boolean,
+        online: Boolean,
+        checkoutOpen: Boolean,
+    ): Boolean = !testMode && loggedIn && !readerConnected && online && !checkoutOpen
 
     /** Whether a queued payment starts now. */
     fun readyToStart(nowMs: Long, readyAtMs: Long, bluetoothCycling: Boolean, queuedAtMs: Long): Boolean =

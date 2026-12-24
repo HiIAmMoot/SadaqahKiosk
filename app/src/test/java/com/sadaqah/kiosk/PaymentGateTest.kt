@@ -68,4 +68,25 @@ class PaymentGateTest {
         assertEquals(3_000L, PaymentGate.SETTLE_MS)
         assertEquals(15_000L, PaymentGate.MAX_SETTLE_WAIT_MS)
     }
+
+    @Test
+    fun aTapDuringNightlyMaintenanceIsHeldBack() {
+        assertEquals(
+            PaymentGate.Decision.Held,
+            PaymentGate.decide(
+                nowMs = 10_000, readyAtMs = 0, bluetoothCycling = false,
+                pendingExists = false, maintenanceHold = true
+            )
+        )
+    }
+
+    @Test
+    fun theReaderIsNotPreparedDuringACheckout() {
+        fun may(checkoutOpen: Boolean) = PaymentGate.mayPrepare(
+            testMode = false, loggedIn = true, readerConnected = false, online = true,
+            checkoutOpen = checkoutOpen
+        )
+        assertFalse(may(checkoutOpen = true))
+        assertTrue(may(checkoutOpen = false))
+    }
 }

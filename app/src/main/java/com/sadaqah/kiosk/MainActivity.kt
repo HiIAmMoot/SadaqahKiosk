@@ -179,6 +179,8 @@ class MainActivity : FragmentActivity() {
     private var pendingPaymentJob: Job? = null
     /** A checkout lost the SumUp session and no payment has succeeded since; see [SessionRecovery]. */
     private var sessionUnproven = false
+    /** True while nightly maintenance runs; taps are refused so none can start in the middle of it. */
+    private var maintenanceHold = false
     /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
     private var silentLoginResult: CompletableDeferred<LoginOutcome>? = null
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
@@ -693,7 +695,8 @@ class MainActivity : FragmentActivity() {
                 prefs.edit(commit = true) {}
             },
             onNotification = { n -> showUpdateNotification(n) },
-            prepareForInstall = { prepareForSelfUpdate() }
+            prepareForInstall = { prepareForSelfUpdate() },
+            paymentBusy = { paymentBusy() }
         )
 
         // Fire an initial check 30s after startup so we don't slow boot or step
@@ -756,7 +759,9 @@ class MainActivity : FragmentActivity() {
                         val screensaverDelay = settings.screensaverIdleTimeoutSec * 1000L
 
                         var screensaverJustRan = false
-                        if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null) {
+                        // Not during a checkout: its touches never reach us, and the
+                        // screensaver takes the reader away.
+                        if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null && !checkoutOpen) {
                             isScreensaverActive = true
                             Log.d("Screensaver", "Activated after idle")
                             dropPendingPayment()
@@ -1660,6 +1665,10 @@ class MainActivity : FragmentActivity() {
     }
 
     fun disconnectCardReader() {
+        if (paymentBusy()) {
+            Log.w("CardReader", "Payment in progress \u2014 reader left connected")
+            return
+        }
         ReaderModuleCoreState.Instance()?.daggerHandler?.sumUpHelperComponent?.getReaderCoreManager()?.let { rm ->
             Log.d("CardReader", "Disconnecting card reader")
             rm.disconnect()
@@ -1883,66 +1892,13 @@ class MainActivity : FragmentActivity() {
                 Log.i("NightlyRefresh", "Next maintenance at 02:%02d".format(offsetMinutes))
                 delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis(), offsetMinutes = offsetMinutes))
 
-                // An install or restart now would lose an open payment's result.
-                var waited = 0L
-                if (checkoutOpen) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
-                while (CheckoutWait.keepWaiting(checkoutOpen, waited)) {
-                    delay(CheckoutWait.POLL_MS)
-                    waited += CheckoutWait.POLL_MS
-                }
-
-                // A kiosk that sat in its screensaver all evening gets its pin
-                // checked here at least once a day. Nobody unpins by hand to
-                // keep it open overnight, so a forgotten manual unpin ends too.
-                manualUnpinHold = false
-                ensurePinned("nightly")
-
-                // Update maintenance runs first: check, download,
-                // install if grace expired / pinning differs. UpdateManager handles
-                // all preflight (battery, network, device-owner). An install restarts
-                // the app anyway; if it does, nothing below runs.
+                // Held before waiting, so no new payment starts from here on.
+                maintenanceHold = true
                 try {
-                    updateManager.refreshSettings(settings)
-                    updateManager.runDailyMaintenance()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    // As above: ending this loop silently disables auto-update.
-                    Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
-                }
-                // A logged-in, online, idle kiosk restarts its process for a fresh
-                // SumUp session (see NightlyRefreshPolicy); otherwise the old
-                // in-process reinit runs.
-                val refresh = NightlyRefreshPolicy.shouldRestart(
-                    NightlyRefreshPolicy.Inputs(
-                        testMode = settings.testMode,
-                        loggedIn = isLoggedIn,
-                        online = isNetworkAvailable,
-                        updating = showUpdatingOverlay,
-                        editingSettings = isEditingSettings,
-                        maintenanceActive = maintenanceReason != null,
-                        paymentOpen = checkoutOpen,
-                    )
-                )
-                if (refresh) {
-                    relaunchForNightlyRefresh()
-                } else {
-                    Log.d("SumUpDebug", "Scheduled reinit at 2am")
-                    // Guarded, unlike before: this used to sit outside any try, which
-                    // was survivable when the coroutine ended after a single pass. In
-                    // a loop an escape here would end the loop for good — exactly the
-                    // failure this rewrite exists to remove.
-                    try {
-                        performReinit()
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        // Throwable, not Exception: an Error here would end the loop,
-                        // and the only thing that re-arms it is authenticate(), which
-                        // a pinned kiosk may never call again. One bad night must not
-                        // cost every future one.
-                        Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
-                    }
+                    runNightlyMaintenance()
+                } finally {
+                    maintenanceHold = false
+                    holdPayments()
                 }
             }
             // The floor. A kiosk busy enough never to idle for
@@ -1950,6 +1906,73 @@ class MainActivity : FragmentActivity() {
             // nowhere else, so this must sit outside the try above — an update
             // maintenance failure must not also cost the nightly flush.
             flushTelemetry("nightly")
+        }
+    }
+
+    /** One night's maintenance, run while new payments are held. */
+    private suspend fun runNightlyMaintenance() {
+        // An install or restart now would lose an open payment's result.
+        if (paymentBusy()) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
+        if (!CheckoutWait.awaitIdle(::paymentBusy) { delay(it) }) {
+            Log.w("NightlyRefresh", "Payment still open \u2014 no maintenance tonight")
+            return
+        }
+
+        // A kiosk that sat in its screensaver all evening gets its pin
+        // checked here at least once a day. Nobody unpins by hand to
+        // keep it open overnight, so a forgotten manual unpin ends too.
+        manualUnpinHold = false
+        ensurePinned("nightly")
+
+        // Update maintenance runs first: check, download,
+        // install if grace expired / pinning differs. UpdateManager handles
+        // all preflight (battery, network, device-owner). An install restarts
+        // the app anyway; if it does, nothing below runs.
+        try {
+            updateManager.refreshSettings(settings)
+            updateManager.runDailyMaintenance()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            // As above: ending this loop silently disables auto-update.
+            Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
+        }
+        // A logged-in, online, idle kiosk restarts its process for a fresh
+        // SumUp session (see NightlyRefreshPolicy); otherwise the old
+        // in-process reinit runs.
+        val refresh = NightlyRefreshPolicy.shouldRestart(
+            NightlyRefreshPolicy.Inputs(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                online = isNetworkAvailable,
+                updating = showUpdatingOverlay,
+                editingSettings = isEditingSettings,
+                maintenanceActive = maintenanceReason != null,
+                paymentOpen = paymentBusy(),
+            )
+        )
+        if (paymentBusy()) {
+            // Neither a restart nor the reinit below: both would cut the payment off.
+            Log.w("NightlyRefresh", "Payment open \u2014 no restart or reinit tonight")
+        } else if (refresh) {
+            relaunchForNightlyRefresh()
+        } else {
+            Log.d("SumUpDebug", "Scheduled reinit at 2am")
+            // Guarded, unlike before: this used to sit outside any try, which
+            // was survivable when the coroutine ended after a single pass. In
+            // a loop an escape here would end the loop for good — exactly the
+            // failure this rewrite exists to remove.
+            try {
+                performReinit()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // Throwable, not Exception: an Error here would end the loop,
+                // and the only thing that re-arms it is authenticate(), which
+                // a pinned kiosk may never call again. One bad night must not
+                // cost every future one.
+                Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
+            }
         }
     }
 
@@ -1998,12 +2021,20 @@ class MainActivity : FragmentActivity() {
         }
 
         val now = SystemClock.elapsedRealtime()
-        when (PaymentGate.decide(now, paymentReadyAtMs, isBluetoothCycling(), pendingPaymentAmount != null)) {
+        val decision = PaymentGate.decide(
+            now, paymentReadyAtMs, isBluetoothCycling(), pendingPaymentAmount != null, maintenanceHold
+        )
+        when (decision) {
             PaymentGate.Decision.StartNow -> startCheckout(amount)
             PaymentGate.Decision.Queue -> queuePayment(amount, queuedAtMs = now)
             PaymentGate.Decision.Ignore -> Unit
+            PaymentGate.Decision.Held ->
+                Toast.makeText(this, strings.reinitializing, Toast.LENGTH_SHORT).show()
         }
     }
+
+    /** A donor's payment is waiting to start or is on screen; disruptive work waits. */
+    private fun paymentBusy(): Boolean = checkoutOpen || pendingPaymentAmount != null
 
     private fun isBluetoothCycling(): Boolean = bluetoothCycleJob?.isActive == true
 
@@ -2133,6 +2164,10 @@ class MainActivity : FragmentActivity() {
         // reinit and the post-outage AutoReinit path land here directly.
         if (!isNetworkAvailable) {
             Log.w("SumUpDebug", "performReinit skipped — no network")
+            return false
+        }
+        if (!CheckoutWait.awaitIdle(::paymentBusy) { delay(it) }) {
+            Log.w("SumUpDebug", "performReinit skipped \u2014 payment still open")
             return false
         }
         maintenanceReason = MaintenanceReason.Reinitializing
@@ -3039,7 +3074,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun prepareCardReader() {
-        if (!settings.testMode && isLoggedIn && !isCardReaderConnected && isNetworkAvailable) {
+        if (PaymentGate.mayPrepare(settings.testMode, isLoggedIn, isCardReaderConnected, isNetworkAvailable, checkoutOpen)) {
             SumUpAPI.prepareForCheckout()
             holdPayments()
             Log.d("SumUpPayment", "Card reader prepared for checkout")
