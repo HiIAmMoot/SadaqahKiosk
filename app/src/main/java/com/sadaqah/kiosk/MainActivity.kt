@@ -4033,12 +4033,48 @@ class MainActivity : FragmentActivity() {
             Toast.makeText(this, strings.tapAgainToReset, Toast.LENGTH_SHORT).show()
             resetState = true
         } else {
-            prefs.edit() { clear() }
-            val intent = Intent(applicationContext, MainActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            startActivity(intent)
-            finish()
+            resetState = false
+            if (AppReset.refused(showUpdatingOverlay, UpdateWatchdogReceiver.isInstallPending(this))) {
+                Toast.makeText(this, strings.updateInProgress, Toast.LENGTH_LONG).show()
+                return
+            }
+            lifecycleScope.launch {
+                // Behind any flush in progress, so nothing is sent or written back afterwards.
+                try {
+                    withContext(telemetryFlushDispatcher) {
+                        TelemetryTeardown.clearEverything(telemetryCredentials, telemetryOutbox, telemetryStatusStore)
+                        KioskNameTelemetry.reporter.forget()
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Log.e("Reset", "Clearing reporting data failed: ${t::class.java.name}")
+                }
+                wipeAppData()
+                val intent = Intent(applicationContext, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(intent)
+                finish()
+            }
         }
+    }
+
+    /** Everything the app stored, apart from the reporting data cleared before this. */
+    private fun wipeAppData() {
+        AppReset.run(
+            listOf(
+                // First, so a check in flight cannot write update state back.
+                "updater" to { updateManager.dispose() },
+                "SumUp session" to { SumUpAPI.logout() },
+                "files" to { AppReset.deleteOwnedFiles(filesDir) },
+                "update state" to {
+                    listOf("update_state", "update_backup").forEach {
+                        getSharedPreferences(it, MODE_PRIVATE).edit(commit = true) { clear() }
+                    }
+                },
+                "settings" to { prefs.edit(commit = true) { clear() } },
+            )
+        ) { step, t -> Log.e("Reset", "$step failed: ${t::class.java.name}: ${t.message}") }
     }
 }
 
