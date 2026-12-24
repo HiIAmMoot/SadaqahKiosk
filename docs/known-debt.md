@@ -380,20 +380,19 @@ the same.
 
 ## A payment whose status SumUp can't confirm reads as a plain failure
 
-**What.** When SumUp returns result code 15 (`transaction_status_unknown`) with
-the reader connected, no diagnostic is sent (only `checkout_no_reader` exists on
-the payment path, and it needs the reader gone) and the donor sees the generic
-"Payment failed" toast. Money may have moved, so a donor can tap again and pay
-twice. Same family: an activity result of OK with no data is treated as a
+**What.** When SumUp returns result code 15 (`transaction_status_unknown`), the
+donor sees the generic "Payment failed" toast. Money may have moved, so a donor
+can tap again and pay twice. Since 2.1.0 a `checkout_status_unknown` diagnostic
+carries the checkout id, amount and currency, so the payment can be looked up in
+SumUp's dashboard; nothing tells the donor. Same family: an activity result of OK with no data is treated as a
 failure (`no_result`).
 
 **Why it matters.** It is the one SumUp outcome where the kiosk can't say
 whether money was taken. The cause is now classified correctly; it just goes
 nowhere.
 
-**Fix.** A diagnostic for every `transaction_status_unknown`, whatever the
-reader state, and its own donor message ("check your bank app before trying
-again", eight languages). Both change behaviour, so they wait for a decision.
+**Fix.** Its own donor message ("check your bank app before trying again",
+eight languages). It changes behaviour, so it waits for a decision.
 
 ## A login the SDK never opens leaves the pre-login retry blocked
 

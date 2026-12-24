@@ -682,7 +682,7 @@ Settings are persisted to `SharedPreferences` as JSON (Gson). Donation history l
 
 ### SumUp SDK version
 
-The project is **deliberately pinned to merchant-sdk 5.0.4**. Newer versions (6.x, 7.x) crash the app during the reinitialise cycle the kiosk runs at 02:00 and after a network outage, which makes them unusable for unattended operation. The pin will be revisited once a release after 7.1.0 ships with that fixed.
+The app uses **merchant-sdk 7.2.0**, set in `gradle/libs.versions.toml`. It fixes the crash on repeated initialisation that had kept the project on 5.0.4. The kiosk reinitialises the SDK at night and after a network outage, so test both on a bench kiosk with a card reader before releasing a newer version.
 
 ---
 
@@ -852,7 +852,9 @@ The trace is then truncated to 8 KB.
 The app never reads a SumUp transaction code. No field carries one and nothing in
 this repository constructs an event containing one. `checkout_id` in the checkout
 diagnostics is the kiosk's own random id, which it hands to SumUp as the foreign
-transaction id so a payment can be looked up in SumUp's dashboard.
+transaction id so a payment can be looked up in SumUp's dashboard. It is sent when
+a checkout ends without a clear answer: no result within 10 minutes, an app
+restart while it was open, or SumUp not knowing whether the money moved.
 
 We stop short of saying it can never appear. Three diagnostic kinds forward the
 SumUp SDK's own error message into `detail` after redaction, and the redactor's
