@@ -82,11 +82,15 @@ fun shouldInstallTonight(
  *
  * [eligible] must already be filtered to installable releases, sorted newest-first.
  */
-fun resolveUpdateTarget(eligible: List<ReleaseInfo>, pinned: SemVer?): TargetResolution {
+fun resolveUpdateTarget(
+    eligible: List<ReleaseInfo>,
+    pinned: SemVer?,
+    pinnedIsPreview: Boolean = pinned?.isPreview == true
+): TargetResolution {
     if (pinned == null) {
         return TargetResolution(eligible.firstOrNull { !it.isPreview })
     }
-    if (pinned.isPreview) {
+    if (pinnedIsPreview) {
         val supersededBy = eligible.firstOrNull { !it.isPreview && it.version > pinned }
         if (supersededBy != null) return TargetResolution(supersededBy, pinExpired = true)
     }
@@ -121,6 +125,18 @@ fun detectedAfterCheck(stored: DetectedRelease, target: ReleaseInfo?, current: S
         stored.tag == target.tag && stored.atMs > 0 -> stored
         else -> DetectedRelease(target.tag, nowMs)
     }
+
+/**
+ * Whether the pin is on a preview: by its tag suffix, or by GitHub's pre-release
+ * box. [storedPreviewPin] remembers the latter once the release is no longer listed.
+ */
+fun pinIsPreview(pinned: SemVer, listed: List<ReleaseInfo>, storedPreviewPin: String?): Boolean =
+    pinned.isPreview ||
+        (listed.firstOrNull { it.version == pinned }?.isPreview ?: (storedPreviewPin == pinned.toString()))
+
+/** Whether the nightly run may install at all. A pin does not override the auto-update switch. */
+fun unattendedInstallAllowed(autoUpdateEnabled: Boolean, quarantined: Boolean): Boolean =
+    autoUpdateEnabled && !quarantined
 
 /** Runs [start] unless a payment is in progress. Returns whether it ran. */
 internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
@@ -333,7 +349,13 @@ class UpdateManager(
                     .sortedByDescending { it.version }
                 availableReleases = eligible
 
-                val resolution = resolveUpdateTarget(eligible, pinnedTarget())
+                val pinned = pinnedTarget()
+                val pinnedIsPreview = pinned != null &&
+                    pinIsPreview(pinned, all, prefs.getString(KEY_PREVIEW_PIN, null))
+                prefs.edit {
+                    if (pinnedIsPreview) putString(KEY_PREVIEW_PIN, pinned.toString()) else remove(KEY_PREVIEW_PIN)
+                }
+                val resolution = resolveUpdateTarget(eligible, pinned, pinnedIsPreview)
                 if (resolution.pinExpired) {
                     Log.d("UpdateManager", "Preview pin '${settings.autoUpdateTargetVersion}' superseded — reverting to latest")
                     try { persistSettings { it.copy(autoUpdateTargetVersion = "latest") } }
@@ -386,15 +408,11 @@ class UpdateManager(
         if (target.version == currentVersion) return
         if (!preflightOk(silent = true)) return
 
-        if (isQuarantinedNow(target)) {
-            Log.w("UpdateManager", "v${target.version} was rolled back — not installing it again")
-            return
-        }
-
-        // Skip everything when auto-update is off and there's no pin — no
-        // download, no install. Pin acts as opt-in consent.
-        if (!settings.autoUpdateEnabled && !isPinned()) {
-            Log.d("UpdateManager", "Auto-update disabled and not pinned — skipping daily maintenance")
+        // No download either: with auto-update off, or for a rolled-back release,
+        // only Install now installs.
+        val quarantined = isQuarantinedNow(target)
+        if (!unattendedInstallAllowed(settings.autoUpdateEnabled, quarantined)) {
+            Log.d("UpdateManager", "Not installing v${target.version} unattended (autoUpdate=${settings.autoUpdateEnabled}, rolledBack=$quarantined)")
             return
         }
 
@@ -643,5 +661,6 @@ class UpdateManager(
     companion object {
         const val KEY_UPDATE_DETECTED_AT = "update_detected_at_ms"
         const val KEY_UPDATE_DETECTED_TAG = "update_detected_tag"
+        private const val KEY_PREVIEW_PIN = "update_preview_pin"
     }
 }
