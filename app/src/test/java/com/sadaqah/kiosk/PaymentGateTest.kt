@@ -1,6 +1,7 @@
 package com.sadaqah.kiosk
 
 import com.sadaqah.kiosk.PaymentGate.Decision
+import com.sadaqah.kiosk.PaymentGate.Step
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,14 +14,16 @@ class PaymentGateTest {
         readyAtMs: Long = 0L,
         bluetoothCycling: Boolean = false,
         pendingExists: Boolean = false,
-    ) = PaymentGate.decide(nowMs, readyAtMs, bluetoothCycling, pendingExists)
+        bluetoothOn: Boolean = true,
+    ) = PaymentGate.decide(nowMs, readyAtMs, bluetoothCycling, pendingExists, bluetoothOn = bluetoothOn)
 
-    private fun ready(
+    private fun step(
         nowMs: Long,
         readyAtMs: Long = 0L,
         bluetoothCycling: Boolean = false,
         queuedAtMs: Long = 10_000L,
-    ) = PaymentGate.readyToStart(nowMs, readyAtMs, bluetoothCycling, queuedAtMs)
+        bluetoothOn: Boolean = true,
+    ) = PaymentGate.queueStep(nowMs, readyAtMs, bluetoothCycling, bluetoothOn, queuedAtMs)
 
     @Test
     fun aSettledKioskStartsAtOnce() {
@@ -47,20 +50,32 @@ class PaymentGateTest {
 
     @Test
     fun aQueuedPaymentStartsOnceSettled() {
-        assertFalse(ready(nowMs = 12_999L, readyAtMs = 13_000L))
-        assertTrue(ready(nowMs = 13_000L, readyAtMs = 13_000L))
+        assertEquals(Step.Wait, step(nowMs = 12_999L, readyAtMs = 13_000L))
+        assertEquals(Step.Start, step(nowMs = 13_000L, readyAtMs = 13_000L))
     }
 
     @Test
     fun aRunningBluetoothCycleHoldsAQueuedPayment() {
-        assertFalse(ready(nowMs = 13_000L, bluetoothCycling = true))
+        assertEquals(Step.Wait, step(nowMs = 13_000L, bluetoothCycling = true))
     }
 
     @Test
-    fun afterFifteenSecondsItStartsAnyway() {
-        assertFalse(ready(nowMs = 24_999L, bluetoothCycling = true))
-        assertTrue(ready(nowMs = 25_000L, bluetoothCycling = true))
-        assertTrue(ready(nowMs = 25_000L, readyAtMs = 30_000L))
+    fun aTapWithBluetoothOffIsNotSettled() {
+        assertEquals(Decision.Queue, decide(bluetoothOn = false))
+        assertEquals(Step.Wait, step(nowMs = 13_000L, bluetoothOn = false))
+    }
+
+    /** Repeated holds must not keep a donor waiting for ever. */
+    @Test
+    fun afterFifteenSecondsAWorkingRadioStartsAnyway() {
+        assertEquals(Step.Wait, step(nowMs = 24_999L, readyAtMs = 30_000L))
+        assertEquals(Step.Start, step(nowMs = 25_000L, readyAtMs = 30_000L))
+    }
+
+    @Test
+    fun afterFifteenSecondsADeadRadioDropsThePayment() {
+        assertEquals(Step.Drop, step(nowMs = 25_000L, bluetoothCycling = true))
+        assertEquals(Step.Drop, step(nowMs = 25_000L, bluetoothOn = false))
     }
 
     @Test
@@ -84,9 +99,19 @@ class PaymentGateTest {
     fun theReaderIsNotPreparedDuringACheckout() {
         fun may(checkoutOpen: Boolean) = PaymentGate.mayPrepare(
             testMode = false, loggedIn = true, readerConnected = false, online = true,
-            checkoutOpen = checkoutOpen
+            checkoutOpen = checkoutOpen, bluetoothOn = true
         )
         assertFalse(may(checkoutOpen = true))
         assertTrue(may(checkoutOpen = false))
+    }
+
+    @Test
+    fun theReaderIsNotPreparedWithBluetoothOff() {
+        assertFalse(
+            PaymentGate.mayPrepare(
+                testMode = false, loggedIn = true, readerConnected = false, online = true,
+                checkoutOpen = false, bluetoothOn = false
+            )
+        )
     }
 }

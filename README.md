@@ -598,6 +598,7 @@ constraint.
 | `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `message`, `closed_by` |
 | `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
 | `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `message` |
+| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | none |
 | `bluetooth_watchdog_fired` | warn | The watchdog switched Bluetooth back on | `off_ms` |
 | `network_outage` | warn | An outage exceeded the configured threshold | `downtime_ms`, `threshold_ms` |
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |

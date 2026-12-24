@@ -19,7 +19,13 @@ object PaymentGate {
     /** How often a queued payment checks whether it can start. */
     const val POLL_MS = 200L
 
+    /** Grace for the SumUp SDK after the Bluetooth radio comes back, before it is used. */
+    const val RADIO_GRACE_MS = 2_000L
+
     enum class Decision { StartNow, Queue, Ignore, Held }
+
+    /** What a queued payment does next. */
+    enum class Step { Wait, Start, Drop }
 
     /** What a tapped amount does. */
     fun decide(
@@ -28,10 +34,11 @@ object PaymentGate {
         bluetoothCycling: Boolean,
         pendingExists: Boolean,
         maintenanceHold: Boolean = false,
+        bluetoothOn: Boolean = true,
     ): Decision = when {
         maintenanceHold -> Decision.Held
         pendingExists -> Decision.Ignore
-        isSettled(nowMs, readyAtMs, bluetoothCycling) -> Decision.StartNow
+        isSettled(nowMs, readyAtMs, bluetoothCycling, bluetoothOn) -> Decision.StartNow
         else -> Decision.Queue
     }
 
@@ -42,12 +49,26 @@ object PaymentGate {
         readerConnected: Boolean,
         online: Boolean,
         checkoutOpen: Boolean,
-    ): Boolean = !testMode && loggedIn && !readerConnected && online && !checkoutOpen
+        bluetoothOn: Boolean,
+    ): Boolean = !testMode && loggedIn && !readerConnected && online && !checkoutOpen && bluetoothOn
 
-    /** Whether a queued payment starts now. */
-    fun readyToStart(nowMs: Long, readyAtMs: Long, bluetoothCycling: Boolean, queuedAtMs: Long): Boolean =
-        isSettled(nowMs, readyAtMs, bluetoothCycling) || nowMs - queuedAtMs >= MAX_SETTLE_WAIT_MS
+    /**
+     * A queued payment starts once settled, or after [MAX_SETTLE_WAIT_MS] regardless, unless
+     * the radio is still off or cycling then: a checkout into a dead radio is dropped instead.
+     */
+    fun queueStep(
+        nowMs: Long,
+        readyAtMs: Long,
+        bluetoothCycling: Boolean,
+        bluetoothOn: Boolean,
+        queuedAtMs: Long,
+    ): Step = when {
+        isSettled(nowMs, readyAtMs, bluetoothCycling, bluetoothOn) -> Step.Start
+        nowMs - queuedAtMs < MAX_SETTLE_WAIT_MS -> Step.Wait
+        bluetoothOn && !bluetoothCycling -> Step.Start
+        else -> Step.Drop
+    }
 
-    fun isSettled(nowMs: Long, readyAtMs: Long, bluetoothCycling: Boolean): Boolean =
-        nowMs >= readyAtMs && !bluetoothCycling
+    fun isSettled(nowMs: Long, readyAtMs: Long, bluetoothCycling: Boolean, bluetoothOn: Boolean): Boolean =
+        nowMs >= readyAtMs && !bluetoothCycling && bluetoothOn
 }

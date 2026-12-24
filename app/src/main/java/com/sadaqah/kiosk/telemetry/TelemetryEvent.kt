@@ -62,7 +62,8 @@ enum class DiagnosticKind(val wire: String, val severity: DiagnosticSeverity) {
     UPDATE_INSTALLED("update_installed", DiagnosticSeverity.INFO),
     UPDATE_INSTALL_FAILED("update_install_failed", DiagnosticSeverity.ERROR),
     UPDATE_ROLLBACK("update_rollback", DiagnosticSeverity.ERROR),
-    KIOSK_NAME("kiosk_name", DiagnosticSeverity.INFO)
+    KIOSK_NAME("kiosk_name", DiagnosticSeverity.INFO),
+    CHECKOUT_RESULT_LOST("checkout_result_lost", DiagnosticSeverity.WARN)
 }
 
 /**

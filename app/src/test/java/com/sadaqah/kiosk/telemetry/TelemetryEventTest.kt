@@ -105,7 +105,8 @@ class TelemetryEventTest {
             DiagnosticKind.UPDATE_INSTALLED to ("update_installed" to DiagnosticSeverity.INFO),
             DiagnosticKind.UPDATE_INSTALL_FAILED to ("update_install_failed" to DiagnosticSeverity.ERROR),
             DiagnosticKind.UPDATE_ROLLBACK to ("update_rollback" to DiagnosticSeverity.ERROR),
-            DiagnosticKind.KIOSK_NAME to ("kiosk_name" to DiagnosticSeverity.INFO)
+            DiagnosticKind.KIOSK_NAME to ("kiosk_name" to DiagnosticSeverity.INFO),
+            DiagnosticKind.CHECKOUT_RESULT_LOST to ("checkout_result_lost" to DiagnosticSeverity.WARN)
         )
         assertEquals(DiagnosticKind.entries.size, expected.size)
         for ((kind, spec) in expected) {
@@ -115,8 +116,8 @@ class TelemetryEventTest {
     }
 
     @Test
-    fun diagnostic_hasTwelveKinds() {
-        assertEquals(12, DiagnosticKind.values().size)
+    fun diagnostic_hasThirteenKinds() {
+        assertEquals(13, DiagnosticKind.values().size)
     }
 
     @Test

@@ -171,8 +171,9 @@ class MainActivity : FragmentActivity() {
     /** Staff unpinned by hand in settings. Ends after 5 min without a touch, and
      *  when the screensaver or the nightly run starts. */
     private var manualUnpinHold = false
-    /** True from the moment SumUp's checkout opens until its result arrives. */
-    private var checkoutOpen = false
+    /** Open from the moment SumUp's checkout launches until its result arrives. */
+    private val openCheckout = OpenCheckout(SystemClock::elapsedRealtime, ::onCheckoutResultLost)
+    private val checkoutOpen: Boolean get() = openCheckout.isOpen
     /** elapsedRealtime before which the card reader counts as settling; see [PaymentGate]. */
     private var paymentReadyAtMs = 0L
     /** The tapped amount waiting for the reader to settle; the UI ignores taps while set. */
@@ -390,8 +391,10 @@ class MainActivity : FragmentActivity() {
         prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         ColorHistory.init(prefs)
         // Recreated while SumUp is in front: its result is still coming.
-        checkoutOpen = pendingCheckouts.peek()
-            ?.stillOpen(recreated = savedInstanceState != null, nowMs = System.currentTimeMillis()) == true
+        val restoredAtMs = System.currentTimeMillis()
+        pendingCheckouts.peek()
+            ?.takeIf { it.stillOpen(recreated = savedInstanceState != null, nowMs = restoredAtMs) }
+            ?.let { openCheckout.opened(ageMs = (restoredAtMs - it.startedAtMs).coerceAtLeast(0L)) }
 
         // Provision, then restart. Deliberately not applied into this onCreate:
         // SecretsCrypto runs 600_000 PBKDF2 iterations, which is seconds on kiosk
@@ -739,6 +742,12 @@ class MainActivity : FragmentActivity() {
                     // No autoPinJob cancel: Bluetooth off no longer blocks pinning.
                     bluetoothRecoveryManager.onBluetoothOff()
                 } else {
+                    // The radio came back outside a deliberate cycle, which wakes the
+                    // reader itself.
+                    if (!isBluetoothCycling()) {
+                        prepareCardReader()
+                        holdPayments()
+                    }
                     bluetoothRecoveryManager.onBluetoothOn()
                     scheduleAutoPinIfReady()
                 }
@@ -1045,7 +1054,7 @@ class MainActivity : FragmentActivity() {
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == 3) checkoutOpen = false
+        if (requestCode == 3) openCheckout.closed()
         if (requestCode == 1) {
             loginInFlight = false
             startupLoginWaiting = false
@@ -1716,6 +1725,12 @@ class MainActivity : FragmentActivity() {
                 delay(200L)
             }
             Log.d("BluetoothCycle", "Cycle complete — adapter ON: $isBluetoothEnabled")
+            // The settle pause starts here, after the last preparation of the reader.
+            if (isBluetoothEnabled) {
+                delay(PaymentGate.RADIO_GRACE_MS)
+                wakeCardReader()
+            }
+            holdPayments()
         }
     }
 
@@ -2034,7 +2049,12 @@ class MainActivity : FragmentActivity() {
 
         val now = SystemClock.elapsedRealtime()
         val decision = PaymentGate.decide(
-            now, paymentReadyAtMs, isBluetoothCycling(), pendingPaymentAmount != null, maintenanceHold
+            nowMs = now,
+            readyAtMs = paymentReadyAtMs,
+            bluetoothCycling = isBluetoothCycling(),
+            pendingExists = pendingPaymentAmount != null,
+            maintenanceHold = maintenanceHold,
+            bluetoothOn = isBluetoothEnabled,
         )
         when (decision) {
             PaymentGate.Decision.StartNow -> startCheckout(amount)
@@ -2059,6 +2079,7 @@ class MainActivity : FragmentActivity() {
         Log.d("SumUpPayment", "Payment held until the card reader has settled")
         pendingPaymentJob = lifecycleScope.launch {
             var now: Long
+            var step: PaymentGate.Step
             do {
                 delay(PaymentGate.POLL_MS)
                 if (!isNetworkAvailable || !isLoggedIn || maintenanceReason != null) {
@@ -2067,8 +2088,16 @@ class MainActivity : FragmentActivity() {
                     return@launch
                 }
                 now = SystemClock.elapsedRealtime()
-            } while (!PaymentGate.readyToStart(now, paymentReadyAtMs, isBluetoothCycling(), queuedAtMs))
-            if (!PaymentGate.isSettled(now, paymentReadyAtMs, isBluetoothCycling())) {
+                step = PaymentGate.queueStep(
+                    now, paymentReadyAtMs, isBluetoothCycling(), isBluetoothEnabled, queuedAtMs
+                )
+            } while (step == PaymentGate.Step.Wait)
+            if (step == PaymentGate.Step.Drop) {
+                Log.w("SumUpPayment", "Held payment dropped \u2014 Bluetooth still not up after ${now - queuedAtMs}ms")
+                clearPendingPayment()
+                return@launch
+            }
+            if (!PaymentGate.isSettled(now, paymentReadyAtMs, isBluetoothCycling(), isBluetoothEnabled)) {
                 Log.w("SumUpPayment", "Not settled after ${now - queuedAtMs}ms \u2014 starting the payment anyway")
             }
             clearPendingPayment()
@@ -2129,9 +2158,22 @@ class MainActivity : FragmentActivity() {
 
         val payment = paymentBuilder.build()
         pendingCheckouts.save(record)
-        checkoutOpen = true
-        SumUpAPI.checkout(this@MainActivity, payment, 3)
+        try {
+            SumUpAPI.checkout(this@MainActivity, payment, 3)
+        } catch (t: Throwable) {
+            pendingCheckouts.discard()
+            Log.e("SumUpPayment", "Checkout did not start: ${t::class.java.name}: ${t.message}")
+            Toast.makeText(this, TranslationManager.currentStrings().paymentFailed, Toast.LENGTH_LONG).show()
+            return
+        }
+        // Set after the launch, so a checkout that never started blocks nothing.
+        openCheckout.opened()
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
+    }
+
+    private fun onCheckoutResultLost() {
+        Log.e("SumUpPayment", "No checkout result after 10 min \u2014 taking payments again")
+        reportDiagnostic(DiagnosticKind.CHECKOUT_RESULT_LOST, detail = { "{}" })
     }
 
     fun processCustomAmount(amount: String) {
@@ -2203,7 +2245,6 @@ class MainActivity : FragmentActivity() {
         // re-authing against a freshly-cycled BT stack mid-bring-up.
         disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
         bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
-        delay(2000L) // 2s grace after BT is up before prepareForCheckout
 
         // Don't clobber a NetworkOutage state — if connectivity died mid-reinit, keep showing
         // the offline screen instead of flashing back to the donation grid.
@@ -3092,7 +3133,20 @@ class MainActivity : FragmentActivity() {
     }
 
     fun prepareCardReader() {
-        if (PaymentGate.mayPrepare(settings.testMode, isLoggedIn, isCardReaderConnected, isNetworkAvailable, checkoutOpen)) {
+        // While the radio is cycling, the end of the cycle does this.
+        if (!isBluetoothCycling()) wakeCardReader()
+    }
+
+    private fun wakeCardReader() {
+        if (PaymentGate.mayPrepare(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                readerConnected = isCardReaderConnected,
+                online = isNetworkAvailable,
+                checkoutOpen = checkoutOpen,
+                bluetoothOn = isBluetoothEnabled,
+            )
+        ) {
             SumUpAPI.prepareForCheckout()
             holdPayments()
             Log.d("SumUpPayment", "Card reader prepared for checkout")
@@ -3234,9 +3288,11 @@ class MainActivity : FragmentActivity() {
         val wasEditing = isEditingSettings
         isEditingSettings = !isEditingSettings
         resetState = false
-        if (wasEditing) holdPayments() else dropPendingPayment()
-        if (wasEditing && isLoggedIn && isCardReaderConnected) {
+        if (wasEditing) {
             prepareCardReader()
+            holdPayments()
+        } else {
+            dropPendingPayment()
         }
     }
 
