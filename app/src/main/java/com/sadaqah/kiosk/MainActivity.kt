@@ -179,8 +179,8 @@ class MainActivity : FragmentActivity() {
     private var pendingPaymentJob: Job? = null
     /** A checkout lost the SumUp session and no payment has succeeded since; see [SessionRecovery]. */
     private var sessionUnproven = false
-    /** True while the silent login after a lost session holds the maintenance screen up. */
-    private var sessionRecoveryInFlight = false
+    /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
+    private var silentLoginResult: CompletableDeferred<LoginOutcome>? = null
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -1132,7 +1132,8 @@ class MainActivity : FragmentActivity() {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpLogin", "Login failed", errorCode, data)
-                    Toast.makeText(this, "${strings.logInFailed}: $errorMessage", Toast.LENGTH_LONG).show()
+                    // Not SumUp's message: it comes in SumUp's own language. It is in the log.
+                    Toast.makeText(this, strings.logInFailed, Toast.LENGTH_LONG).show()
                     val result = restartManager.recordReinitFailure()
                     reportRestart(
                         result,
@@ -1148,11 +1149,12 @@ class MainActivity : FragmentActivity() {
                     )
                     handleRestartResult(result, "reinit_failures")
                 }
-                if (sessionRecoveryInFlight) {
-                    sessionRecoveryInFlight = false
-                    if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
-                    if (isLoggedIn) prepareCardReader()
-                }
+                silentLoginResult?.complete(
+                    SilentLogin.outcome(
+                        loggedIn = loginSucceeded,
+                        interrupted = closedBy == "teardown" || !isNetworkAvailable
+                    )
+                )
             }
             2 -> {
                 cardReaderPageTimeoutJob?.cancel()
@@ -1233,7 +1235,7 @@ class MainActivity : FragmentActivity() {
                         SumUpAPI.Response.ResultCode.ERROR_NO_CONNECTIVITY -> strings.noInternetConnection
                         SumUpAPI.Response.ResultCode.ERROR_NOT_LOGGED_IN -> strings.notLoggedIn
                         SumUpAPI.Response.ResultCode.ERROR_GEOLOCATION_REQUIRED -> strings.locationRequired
-                        else -> "${strings.paymentFailed}: $errorMessage"
+                        else -> "${strings.paymentFailed} ($errorCode)"
                     }
                     Toast.makeText(this, userMessage, Toast.LENGTH_LONG).show()
                     // isCardReaderConnected (the field) is unusable here: disconnectCardReader()
@@ -1292,9 +1294,68 @@ class MainActivity : FragmentActivity() {
         )
         handleRestartResult(result, "reinit_failures")
         if (!isNetworkAvailable) return
-        sessionRecoveryInFlight = true
         maintenanceReason = MaintenanceReason.Reinitializing
+        lifecycleScope.launch {
+            reauthenticateSilently()
+            if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+            if (isLoggedIn) prepareCardReader()
+        }
+    }
+
+    /**
+     * A silent login that waits for SumUp's answer, with one retry. Callers hold the
+     * maintenance screen up around it.
+     */
+    private suspend fun reauthenticateSilently(): LoginOutcome = SilentLogin.withOneRetry(
+        attempt = { silentLoginAttempt() },
+        mayRetry = {
+            isNetworkAvailable && !loginInFlight &&
+                maintenanceReason == MaintenanceReason.Reinitializing
+        },
+        sleep = { delay(it) }
+    )
+
+    private suspend fun silentLoginAttempt(): LoginOutcome {
+        if (!isNetworkAvailable) return LoginOutcome.Interrupted
+        val pending = CompletableDeferred<LoginOutcome>()
+        silentLoginResult?.complete(LoginOutcome.Interrupted)
+        silentLoginResult = pending
         authenticate(affiliateKey, silent = true)
+        // Test mode logs in on the spot and launches nothing.
+        if (settings.testMode) pending.complete(LoginOutcome.Success)
+        var outcome = withTimeoutOrNull(SilentLogin.RESULT_TIMEOUT_MS) { pending.await() }
+        if (silentLoginResult === pending) silentLoginResult = null
+        if (outcome == null) {
+            outcome = if (isNetworkAvailable) LoginOutcome.Failed else LoginOutcome.Interrupted
+            if (outcome == LoginOutcome.Failed) {
+                Log.w("SumUpLogin", "Silent login gave no result")
+                countSilentLoginTimeout()
+            }
+        }
+        if (outcome == LoginOutcome.Failed) {
+            isLoggedIn = false
+            // So a network restore retries it.
+            autoLoginPending = true
+        }
+        return outcome
+    }
+
+    /** A login result counts its own failure; a login that never answered is counted here. */
+    private fun countSilentLoginTimeout() {
+        val result = restartManager.recordReinitFailure()
+        reportRestart(
+            result,
+            DiagnosticKind.SUMUP_REINIT_FAILED,
+            {
+                DiagnosticEvents.sumUpFailureDetail(
+                    DiagnosticEvents.SUMUP_CODE_NO_RESULT,
+                    DiagnosticEvents.classifySumUpResult(DiagnosticEvents.SUMUP_CODE_NO_RESULT, null),
+                    closedBy = "login_watchdog"
+                )
+            },
+            "reinit_failures"
+        )
+        handleRestartResult(result, "reinit_failures")
     }
 
     /**
@@ -2060,22 +2121,29 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             Toast.makeText(this@MainActivity, strings.reinitializing, Toast.LENGTH_SHORT).show()
             Log.d("SumUpDebug", "Manual reinit triggered")
-            performReinit()
-            Toast.makeText(this@MainActivity, strings.reinitialized, Toast.LENGTH_SHORT).show()
+            if (performReinit()) {
+                Toast.makeText(this@MainActivity, strings.reinitialized, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    suspend fun performReinit() {
+    /** @return whether the SumUp session came back and the reinit ran to the end. */
+    suspend fun performReinit(): Boolean {
         // Last line of defense: caller already gates, but the 02:00 scheduled
         // reinit and the post-outage AutoReinit path land here directly.
         if (!isNetworkAvailable) {
             Log.w("SumUpDebug", "performReinit skipped — no network")
-            return
+            return false
         }
         maintenanceReason = MaintenanceReason.Reinitializing
 
-        authenticate(affiliateKey, silent = true)
-        delay(5000L)
+        val outcome = reauthenticateSilently()
+        if (outcome != LoginOutcome.Success) {
+            Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
+            // The login screen takes over, so no payment can start without a session.
+            if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+            return false
+        }
 
         // Reorder rationale: do auth FIRST while BT is still up, then tear the
         // card reader down and power-cycle the radio. This avoids the SumUp SDK
@@ -2091,6 +2159,7 @@ class MainActivity : FragmentActivity() {
         }
         Log.d("SumUpDebug", "Reinit complete")
         prepareCardReader()
+        return true
     }
 
     override fun onResume() {
