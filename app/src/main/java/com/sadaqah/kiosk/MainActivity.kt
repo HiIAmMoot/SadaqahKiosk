@@ -1459,6 +1459,9 @@ class MainActivity : FragmentActivity() {
         sessionUnproven = true
         // So a network restore or the backoff retries the login if nothing below can.
         autoLoginPending = true
+        // Owed until a fresh process starts, which clears it. Set now, so it survives this one
+        // dying before the restart below.
+        sessionRefreshPending = true
         // Offline there is nothing to restart for yet, and no restart is counted.
         val restart = if (isNetworkAvailable) restartManager.recordSessionRestart() else null
         reportRestart(
@@ -1477,8 +1480,6 @@ class MainActivity : FragmentActivity() {
             },
             "session_lost"
         )
-        // Owed until a fresh process starts, if it cannot happen now.
-        if (restart != RestartResult.RESTART) sessionRefreshPending = true
         if (restart == null) return
         if (restart == RestartResult.RESTART) {
             lifecycleScope.launch {
