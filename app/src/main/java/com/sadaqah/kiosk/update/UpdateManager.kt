@@ -93,6 +93,21 @@ fun resolveUpdateTarget(eligible: List<ReleaseInfo>, pinned: SemVer?): TargetRes
     return TargetResolution(eligible.firstOrNull { it.version == pinned })
 }
 
+/**
+ * Whether [release] is the one the watchdog rolled back. The tag names the exact
+ * release; an install armed by a build that stored no tag is matched by version.
+ */
+fun isQuarantined(release: ReleaseInfo, failedTag: String?, failedVersion: String?): Boolean =
+    if (failedTag != null) release.tag == failedTag
+    else failedVersion != null && release.version == SemVer.parse(failedVersion)
+
+/** Pinning the rolled-back release anew is the operator asking for another try. */
+fun pinLiftsQuarantine(oldPin: String, newPin: String, failedTag: String?, failedVersion: String?): Boolean {
+    if (oldPin == newPin) return false
+    val failed = (failedTag ?: failedVersion)?.let(SemVer::parse) ?: return false
+    return SemVer.parse(newPin) == failed
+}
+
 /** Runs [start] unless a payment is in progress. Returns whether it ran. */
 internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
     if (paymentBusy()) return false
@@ -168,7 +183,27 @@ class UpdateManager(
         get() = prefs.getLong(KEY_UPDATE_DETECTED_AT, 0L)
 
     fun refreshSettings(s: Settings) {
+        val oldPin = settings.autoUpdateTargetVersion
         settings = s
+        if (pinLiftsQuarantine(oldPin, s.autoUpdateTargetVersion, failedReleaseTag(), failedReleaseVersion())) {
+            liftQuarantine()
+        }
+    }
+
+    private fun failedReleaseTag(): String? =
+        prefs.getString(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_TAG, null)
+
+    private fun failedReleaseVersion(): String? =
+        prefs.getString(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_VERSION, null)
+
+    private fun isQuarantinedNow(release: ReleaseInfo): Boolean =
+        isQuarantined(release, failedReleaseTag(), failedReleaseVersion())
+
+    private fun liftQuarantine() {
+        prefs.edit {
+            remove(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_TAG)
+            remove(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_VERSION)
+        }
     }
 
     fun hasActionableUpdate(): Boolean {
@@ -219,6 +254,7 @@ class UpdateManager(
         if (!hasActionableUpdate()) return null
         if (!settings.autoUpdateEnabled) return null
         if (isPinned()) return null
+        if (latestKnown?.let(::isQuarantinedNow) == true) return null
         val detectedAt = updateAvailableSince
         if (detectedAt == 0L) return null
         if (latestKnown?.isHotfix == true) return nextDailyMaintenanceAfter(System.currentTimeMillis())
@@ -334,6 +370,11 @@ class UpdateManager(
         if (target.version == currentVersion) return
         if (!preflightOk(silent = true)) return
 
+        if (isQuarantinedNow(target)) {
+            Log.w("UpdateManager", "v${target.version} was rolled back — not installing it again")
+            return
+        }
+
         // Skip everything when auto-update is off and there's no pin — no
         // download, no install. Pin acts as opt-in consent.
         if (!settings.autoUpdateEnabled && !isPinned()) {
@@ -376,6 +417,8 @@ class UpdateManager(
             withContext(Dispatchers.Main) { onFinishInstall() }
             return@launch
         }
+        // Tapping Install now is the operator asking for another try.
+        if (isQuarantinedNow(target)) liftQuarantine()
 
         state = UpdateState.Downloading(target, 0)
         val apk = downloader.download(target) { pct ->
@@ -477,6 +520,8 @@ class UpdateManager(
             state = UpdateState.Installing(target)
 
             backup.saveCurrentApk()
+            // Read by the new build if the watchdog has to roll it back.
+            prefs.edit().putString(UpdateWatchdogReceiver.KEY_INSTALL_TAG, target.tag).commit()
             UpdateWatchdogReceiver.arm(context, delayMs = 60_000L)
 
             // UI callback — switch to main thread because the body touches the

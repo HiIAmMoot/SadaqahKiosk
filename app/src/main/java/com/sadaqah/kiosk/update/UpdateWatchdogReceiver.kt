@@ -87,6 +87,9 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                     prefs(context).edit()
                         .putLong(KEY_ROLLBACK_AT, System.currentTimeMillis())
                         .putString(KEY_ROLLBACK_FROM_VERSION, BuildConfig.VERSION_NAME)
+                        // Kept past the diagnostic above, so this release is not installed again.
+                        .putString(KEY_FAILED_RELEASE_TAG, prefs(context).getString(KEY_INSTALL_TAG, null))
+                        .putString(KEY_FAILED_RELEASE_VERSION, BuildConfig.VERSION_NAME)
                         .commit()
                 } catch (t: Throwable) {
                     Log.e("UpdateWatchdog", "Could not record rollback marker: ${t::class.java.name}")
@@ -120,6 +123,13 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
          *  next startup. Not a queue: these do not survive being read. */
         const val KEY_ROLLBACK_AT = "update_rollback_at_ms"
         const val KEY_ROLLBACK_FROM_VERSION = "update_rollback_from_version"
+
+        /** Tag of the release being installed. */
+        const val KEY_INSTALL_TAG = "update_install_tag"
+
+        /** The release that was rolled back. Stays until lifted; see [isQuarantined]. */
+        const val KEY_FAILED_RELEASE_TAG = "failed_release_tag"
+        const val KEY_FAILED_RELEASE_VERSION = "failed_release_version"
 
         /** The versionName this kiosk last started under. Always advanced, even
          *  when analytics is off — see DiagnosticEvents.updateInstalled. */
