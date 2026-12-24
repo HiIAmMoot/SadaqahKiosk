@@ -12,10 +12,16 @@ package com.sadaqah.kiosk.update
  */
 object UpdateWatchdogDecision {
 
+    /** A build replaced less than this ago may still be on its way to its first frame. */
+    const val START_WINDOW_MS = 90_000L
+
+    /** Minute-apart checks a commit without a status is waited for. */
+    const val MAX_PENDING_CHECKS = 10
+
     sealed class Decision {
         /** No install was pending; the alarm has nothing to check. */
         object NoPendingInstall : Decision()
-        /** The package has not been replaced yet; check again later. */
+        /** The package is not replaced yet, or only just; check again later. */
         object InstallPending : Decision()
         /** The running build wrote a heartbeat after the install attempt. */
         object HealthyStart : Decision()
@@ -45,6 +51,10 @@ object UpdateWatchdogDecision {
      * wall clock did in between. Only when both are present: a marker armed by
      * a build that predates the counter has none, and must still be decided by
      * the wall clock rather than read as "no proof of a healthy start".
+     *
+     * A heartbeat only counts when it was written by the package installed now
+     * ([heartbeatPackageTime] equals [packageUpdatedAt]); 0 means that time
+     * could not be read, and then it is not asked.
      */
     fun decide(
         installAttemptedAt: Long,
@@ -52,21 +62,36 @@ object UpdateWatchdogDecision {
         installSeq: Long? = null,
         heartbeatSeq: Long? = null,
         installStillPending: Boolean = false,
+        nowMs: Long = 0L,
+        packageUpdatedAt: Long = 0L,
+        heartbeatPackageTime: Long? = null,
         backupApkUsable: () -> Boolean
     ): Decision {
         if (installAttemptedAt == 0L) return Decision.NoPendingInstall
         // Before the heartbeat: until the package is replaced, any heartbeat is the old build's.
         if (installStillPending) return Decision.InstallPending
-        val healthyStart = if (installSeq != null && heartbeatSeq != null) {
+        val fromThisPackage = packageUpdatedAt == 0L || heartbeatPackageTime == packageUpdatedAt
+        val healthyStart = fromThisPackage && if (installSeq != null && heartbeatSeq != null) {
             heartbeatSeq > installSeq
         } else {
             lastStartupMs >= installAttemptedAt
         }
         return when {
             healthyStart -> Decision.HealthyStart
+            packageUpdatedAt != 0L && nowMs - packageUpdatedAt in 0 until START_WINDOW_MS -> Decision.InstallPending
             !backupApkUsable() -> Decision.NoBackupToRollBackTo
             else -> Decision.RollBack
         }
+    }
+
+    /**
+     * The count to store when the watchdog checks again, or null to give up. Only waiting
+     * for the replacement counts; the start window of a replaced build ends by itself.
+     */
+    fun nextPendingCheck(checks: Int, unreplaced: Boolean): Int? = when {
+        !unreplaced -> checks
+        checks < MAX_PENDING_CHECKS -> checks + 1
+        else -> null
     }
 
     /** What BootReceiver does with a pending install marker. */
