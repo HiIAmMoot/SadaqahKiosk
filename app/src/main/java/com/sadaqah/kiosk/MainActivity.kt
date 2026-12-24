@@ -1527,8 +1527,7 @@ class MainActivity : FragmentActivity() {
         )
         // Touches in SumUp's screens and the Wi-Fi panel don't reach the idle clock.
         if (!due || loginInFlight || isConnectingCardReader || isReconnectingWifi) return
-        if (!restartManager.canRestart()) return
-        relaunchForFreshSession("owed")
+        SessionRefresh.relaunchIfAllowed(restartManager) { relaunchForFreshSession("owed") }
     }
 
     /** A silent login behind the maintenance screen. */

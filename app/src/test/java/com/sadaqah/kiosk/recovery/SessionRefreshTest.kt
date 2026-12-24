@@ -1,5 +1,7 @@
 package com.sadaqah.kiosk.recovery
 
+import com.sadaqah.kiosk.model.Settings
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -50,5 +52,32 @@ class SessionRefreshTest {
         assertFalse(due(inputs = idle.copy(editingSettings = true)))
         assertFalse(due(inputs = idle.copy(maintenanceActive = true)))
         assertFalse(due(inputs = idle.copy(paymentOpen = true)))
+    }
+
+    private var now = 1_000_000L
+    private var relaunches = 0
+    private val settings = Settings(restartCooldownSec = 300, maxRestartsBeforeGiveUp = 2)
+    private val manager = RestartManager(InMemoryStore(), settings, clock = { now })
+    private fun makeUp() = SessionRefresh.relaunchIfAllowed(manager) { relaunches++ }
+
+    @Test
+    fun theOwedRestartIsCountedAndWaitsOutTheCooldown() {
+        makeUp()
+        assertEquals(1, relaunches)
+        assertEquals(1, manager.restartCount)
+
+        now += 1_000L
+        makeUp()
+        assertEquals(1, relaunches)
+        assertEquals(1, manager.restartCount)
+    }
+
+    @Test
+    fun theOwedRestartStopsAtTheRestartCap() {
+        repeat(3) {
+            makeUp()
+            now += 301_000L
+        }
+        assertEquals(2, relaunches)
     }
 }
