@@ -75,11 +75,11 @@ class PendingCheckoutStore(
     }
 
     /**
-     * The record no result is coming for, removed: an earlier process left it, or it is stale.
-     * Null when there is none or its result can still arrive.
+     * The record an earlier process left, removed: no result is coming for it. A recreated
+     * screen keeps even a stale one, because SumUp can still answer this process.
      */
-    fun takeLeftover(recreated: Boolean, nowMs: Long): PendingCheckout? =
-        peek()?.takeUnless { it.stillOpen(recreated, nowMs) }?.also { discard() }
+    fun takeLeftover(recreated: Boolean): PendingCheckout? =
+        if (recreated) null else peek()?.also { discard() }
 
     fun discard() = write(null)
 }

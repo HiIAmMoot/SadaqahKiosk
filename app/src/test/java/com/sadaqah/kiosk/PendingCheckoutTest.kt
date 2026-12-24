@@ -51,17 +51,21 @@ class PendingCheckoutTest {
     @Test
     fun aRecordLeftByAnEarlierProcessIsHandedOutOnceAndRemoved() {
         store().save(checkout)
-        assertEquals(checkout, store().takeLeftover(recreated = false, nowMs = 2_000))
-        assertNull(store().takeLeftover(recreated = false, nowMs = 2_000))
+        assertEquals(checkout, store().takeLeftover(recreated = false))
+        assertNull(store().takeLeftover(recreated = false))
     }
 
+    /** SumUp can still answer after the ten minutes, and money may have moved. */
     @Test
-    fun aRecreatedScreenKeepsTheRecordUntilItIsStale() {
+    fun aRecreatedScreenKeepsTheRecordSoALateResultIsStillRecorded() {
         store().save(checkout)
-        assertNull(store().takeLeftover(recreated = true, nowMs = 2_000))
-        assertEquals(checkout, store().peek())
-        assertEquals(checkout, store().takeLeftover(recreated = true, nowMs = 1_000 + PendingCheckout.STALE_AFTER_MS))
-        assertNull(store().peek())
+        assertNull(store().takeLeftover(recreated = true))
+
+        val recorded = mutableListOf<PendingCheckout>()
+        store().settle { recorded += it }
+        store().settle { recorded += it }
+
+        assertEquals(listOf(checkout), recorded)
     }
 
     @Test

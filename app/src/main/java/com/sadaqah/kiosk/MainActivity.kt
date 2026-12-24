@@ -736,7 +736,7 @@ class MainActivity : FragmentActivity() {
         drainUpdateDiagnostics()
         reportKioskName(force = false)
         // A checkout cut off by a crash, restart or power loss may still have been charged.
-        pendingCheckouts.takeLeftover(recreated = savedInstanceState != null, nowMs = restoredAtMs)
+        pendingCheckouts.takeLeftover(recreated = savedInstanceState != null)
             ?.let { reportCheckout(DiagnosticKind.CHECKOUT_INTERRUPTED, it) }
 
         updateManager = UpdateManager(
@@ -2412,8 +2412,9 @@ class MainActivity : FragmentActivity() {
 
     private fun onCheckoutResultLost() {
         Log.e("SumUpPayment", "No checkout result after 10 min \u2014 taking payments again")
+        // The record stays: a success that still arrives is recorded from it, and otherwise
+        // the next fresh start reports and drops it.
         val checkout = pendingCheckouts.peek()
-        pendingCheckouts.discard()
         reportDiagnostic(DiagnosticKind.CHECKOUT_RESULT_LOST, detail = { checkout?.diagnosticDetail() })
     }
 
