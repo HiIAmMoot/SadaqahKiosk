@@ -109,6 +109,11 @@ warning short of gating it — not a code change alone.
 
 ## ~~The disclosure's "transaction identifiers never sent" claim is not provable from this repo~~ — RESOLVED 2026-11-02
 
+**Reversed in 2.1.0** (founder decision 2026-12-24): SumUp's text is sent again, as
+`sumup_message`, behind `DiagnosticEvents.INCLUDE_SUMUP_TEXT`, and the disclosure no
+longer promises that SumUp transaction identifiers are never sent. The 2026-11-02
+resolution below is history.
+
 **Closed.** The three call sites send only the result `code` and a cause
 from the closed `SumUpFailureCause` set (`DiagnosticEvents.classifySumUpResult`),
 so a transaction code in SumUp's wording has nowhere to go. SumUp's raw message
@@ -380,20 +385,19 @@ the same.
 
 ## A payment whose status SumUp can't confirm reads as a plain failure
 
-**What.** When SumUp returns result code 15 (`transaction_status_unknown`) with
-the reader connected, no diagnostic is sent (only `checkout_no_reader` exists on
-the payment path, and it needs the reader gone) and the donor sees the generic
-"Payment failed" toast. Money may have moved, so a donor can tap again and pay
-twice. Same family: an activity result of OK with no data is treated as a
+**What.** When SumUp returns result code 15 (`transaction_status_unknown`), the
+donor sees the generic "Payment failed" toast. Money may have moved, so a donor
+can tap again and pay twice. Since 2.1.0 a `checkout_status_unknown` diagnostic
+carries the checkout id, amount and currency, so the payment can be looked up in
+SumUp's dashboard; nothing tells the donor. Same family: an activity result of OK with no data is treated as a
 failure (`no_result`).
 
 **Why it matters.** It is the one SumUp outcome where the kiosk can't say
 whether money was taken. The cause is now classified correctly; it just goes
 nowhere.
 
-**Fix.** A diagnostic for every `transaction_status_unknown`, whatever the
-reader state, and its own donor message ("check your bank app before trying
-again", eight languages). Both change behaviour, so they wait for a decision.
+**Fix.** Its own donor message ("check your bank app before trying again",
+eight languages). It changes behaviour, so it waits for a decision.
 
 ## A login the SDK never opens leaves the pre-login retry blocked
 

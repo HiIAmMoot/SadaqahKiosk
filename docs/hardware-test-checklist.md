@@ -131,7 +131,7 @@ The highest-risk session. Five of these call sites sit beside the payment path a
 - [ ] **G6. Exhausting `maxRestartsBeforeGiveUp` produces one `restart_triggered` with `outcome: gave_up`.** Keep failing: the causing diagnostic keeps arriving on every failure, but no further `restart_triggered` until a success clears the counters and the latch. *(3c-ii.6)*
 - [ ] **G7. A checkout with the reader physically off produces one `checkout_no_reader`. Declining a card with the reader connected produces none.** *(3c-ii.7)*
 - [ ] **G8. A normal donation with diagnostics queued completes normally.** *(3c-ii.8)*
-- [ ] **G9. SumUp's own text stays on the tablet.** After G1, G5 and G7, run `adb logcat -d -s SumUpLogin SumUpReader SumUpPayment`: each failure has a line with its `Code:` and `SumUp message:`. Then open the matching diagnostic rows: `detail` holds only `code`, `cause` and, for an app-closed page, `closed_by`, never a `message`. A row with cause `unknown` can now be explained from the logcat line with the same code and time.
+- [ ] **G9. SumUp's wording reaches the row.** After G1, G5 and G7, run `adb logcat -d -s SumUpLogin SumUpReader SumUpPayment`: each failure has a line with its `Code:` and `SumUp message:`. Then open the matching diagnostic rows: `detail` holds `code`, `cause`, the context fields and `sumup_message` with the same wording, cut at 300 characters. Neither the row nor `sumup_message` shows the affiliate key.
 
 - [ ] **G10. Reboot a logged-in kiosk with the router off: the offline screen appears; turn the router on and it logs in by itself and shows the donation grid. Log out on purpose, cause an outage, and confirm it stays on the login screen after the router returns. On the login screen, briefly interrupt wifi; expect no “Login failed” toast and at most one SumUp login window. Check `adb logcat -s NetworkRecovery SumUpLogin`.**
 
@@ -189,6 +189,6 @@ Four outcomes decide phase 6's scope:
 | A2 | Close the `SettingsBootstrap` debt entry | Real identity bug, fix it in phase 6 |
 | C1–C3 | The published schema is correct | The README is wrong and ships wrong; fix before merge |
 | E6 | Close the disk-full rollback regression check | Serious: rollback is the kiosk's only autonomous recovery |
-| G9 | SumUp's wording is visible on the bench and never in a row | A `message` in a row breaks the disclosure's "no transaction identifier" claim; fix before release |
+| G9 | A failure row carries SumUp's wording as `sumup_message`, key blanked (sent since 2.1.0) | Field debugging loses SumUp's wording, or the key leaks; fix before release |
 
 Record what each check actually produced, not just pass or fail. A row that arrived with the wrong `detail` shape is a pass on "did it arrive" and a failure on everything the field is for.

@@ -23,7 +23,7 @@ object PinPolicy {
         val systemSettingsOpen: Boolean,
         /** A self-update install is running. */
         val updating: Boolean,
-        /** Staff unpinned by hand; lasts until the screensaver starts. */
+        /** Staff unpinned by hand; see [manualHoldExpired] for when it ends. */
         val manualUnpinHold: Boolean,
     )
 
@@ -31,6 +31,40 @@ object PinPolicy {
         !i.pairingActive && !i.systemSettingsOpen && !i.updating && !i.manualUnpinHold
 
     fun needsPin(i: Inputs): Boolean = shouldBePinned(i) && !i.systemLocked
+
+    /** A deliberate unpin ends after this long without a touch in the app. */
+    const val MANUAL_UNPIN_IDLE_MS = 300_000L
+
+    fun manualHoldExpired(manualUnpinHold: Boolean, idleMs: Long): Boolean =
+        manualUnpinHold && idleMs >= MANUAL_UNPIN_IDLE_MS
+
+    /** An unpinned kiosk left alone this long pins itself again. */
+    const val IDLE_REPIN_MS = 60_000L
+
+    /**
+     * Whether this tick of the idle loop asks for the pin again. [triedFor] is
+     * the lastInteractionTime already tried for, so one quiet stretch gets one
+     * request. Only with lock-task permission (see [retryIgnoredPin]), and not
+     * while the delayed auto-pin is waiting: SumUp may still chain into its
+     * next screen, and its touches never reach the kiosk.
+     */
+    fun idleRepinDue(
+        idleMs: Long,
+        lastInteractionTime: Long,
+        triedFor: Long,
+        systemLocked: Boolean,
+        shouldBePinned: Boolean,
+        autoPinPending: Boolean,
+        lockTaskPermitted: Boolean,
+        screensaverJustRan: Boolean,
+    ): Boolean =
+        idleMs >= IDLE_REPIN_MS &&
+            !systemLocked &&
+            shouldBePinned &&
+            !autoPinPending &&
+            lockTaskPermitted &&
+            !screensaverJustRan &&
+            triedFor != lastInteractionTime
 
     /** How long after startLockTask() the real state is read back. */
     const val PIN_VERIFY_DELAY_MS = 3_000L

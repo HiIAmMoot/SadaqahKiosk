@@ -116,7 +116,7 @@ class SettingsFieldClassificationTest {
         screensaverIdleTimeoutSec = 601, screensaverDurationSec = 61,
         maxConsecutiveFailures = 4, restartCooldownSec = 301,
         maxRestartsBeforeGiveUp = 4, longDowntimeThresholdSec = 301,
-        restartCountResetSec = 1801, autoUpdateTargetVersion = "1.5.0",
+        restartCountResetSec = 1801, autoUpdateTargetVersion = "9.5.0",
         updateRepoUrl = "https://github.com/theirs/repo"
     )
 

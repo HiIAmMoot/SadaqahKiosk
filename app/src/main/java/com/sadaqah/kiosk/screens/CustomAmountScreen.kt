@@ -36,6 +36,8 @@ fun CustomAmountNumpadScreen(
     onConfirm: () -> Unit,
     onCancel: () -> Unit,
     settings: Settings,
+    // The confirmed amount is waiting to start; every tap is ignored meanwhile.
+    paymentPending: Boolean = false,
     // Device tests use this callback to verify the real heading's line breaks.
     onHeadingTextLayout: (TextLayoutResult) -> Unit = {}
 ) {
@@ -107,7 +109,7 @@ fun CustomAmountNumpadScreen(
                                 text = number.toString(),
                                 onClick = {
                                     // Max 4 digits enforces the 5000 upper bound
-                                    if (amount.length < 4) onAmountChange(amount + number)
+                                    if (!paymentPending && amount.length < 4) onAmountChange(amount + number)
                                 },
                                 settings = settings
                             )
@@ -118,7 +120,7 @@ fun CustomAmountNumpadScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(responsiveDp(16.dp))) {
                     NumpadButton(
                         text = "⌫",
-                        onClick = { if (amount.isNotEmpty()) onAmountChange(amount.dropLast(1)) },
+                        onClick = { if (!paymentPending && amount.isNotEmpty()) onAmountChange(amount.dropLast(1)) },
                         settings = settings,
                         isSpecial = true
                     )
@@ -126,16 +128,17 @@ fun CustomAmountNumpadScreen(
                         text = "0",
                         onClick = {
                             // Disallow leading zeros (e.g. "05")
-                            if (amount.length < 4 && amount.isNotEmpty()) onAmountChange(amount + "0")
+                            if (!paymentPending && amount.length < 4 && amount.isNotEmpty()) onAmountChange(amount + "0")
                         },
                         settings = settings,
                         enabled = amount.isNotEmpty()
                     )
                     NumpadButton(
                         text = "✓",
-                        onClick = onConfirm,
+                        onClick = { if (!paymentPending) onConfirm() },
                         settings = settings,
-                        isSpecial = true
+                        isSpecial = true,
+                        busy = paymentPending
                     )
                 }
             }
@@ -143,7 +146,7 @@ fun CustomAmountNumpadScreen(
             Spacer(modifier = Modifier.height(responsiveDp(32.dp)))
 
             Button(
-                onClick = onCancel,
+                onClick = { if (!paymentPending) onCancel() },
                 colors = ButtonDefaults.buttonColors(containerColor = Color(settings.buttonColor)),
                 shape = RoundedCornerShape(responsiveDp(16.dp)),
                 border = BorderStroke(responsiveDp(4.dp), Color(settings.buttonBorderColor)),

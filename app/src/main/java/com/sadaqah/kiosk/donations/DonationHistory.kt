@@ -2,6 +2,7 @@ package com.sadaqah.kiosk.donations
 
 import android.content.Context
 import android.util.Log
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import java.io.File
 import java.math.BigDecimal
@@ -23,24 +24,29 @@ import java.util.TimeZone
  *
  * One entry per line:
  *
- *   { "t": <unix-ms>, "a": "<decimal>" }
+ *   { "t": <unix-ms>, "a": "<decimal>", "c": "<currency code>" }
  *
- * Currency isn't stored — the kiosk renders amounts under whichever currency
- * is currently configured. We explicitly chose not to do FX conversion.
+ * Lines written before the currency was stored have no "c" and read as [legacyCurrency], or as
+ * unknown when that is null.
+ * There is no FX conversion: amounts in different currencies are totalled apart.
  */
-class DonationHistory(private val filesDir: File) {
+class DonationHistory(
+    private val filesDir: File,
+    /** The currency configured when the app that stores one was first started. */
+    private val legacyCurrency: () -> String? = { null }
+) {
 
-    constructor(context: Context) : this(context.filesDir)
+    constructor(context: Context, legacyCurrency: () -> String?) : this(context.filesDir, legacyCurrency)
 
     private val dir: File = File(filesDir, "donations").apply { if (!exists()) mkdirs() }
 
-    data class Entry(val timestampMs: Long, val amount: BigDecimal)
+    data class Entry(val timestampMs: Long, val amount: BigDecimal, val currency: String? = null)
 
     @Synchronized
-    fun append(amount: BigDecimal, timestampMs: Long = System.currentTimeMillis()) {
+    fun append(amount: BigDecimal, currency: String, timestampMs: Long = System.currentTimeMillis()) {
         try {
             val year = yearOf(timestampMs)
-            shardFor(year).appendText(serialize(timestampMs, amount))
+            shardFor(year).appendText(serialize(timestampMs, amount, currency))
         } catch (e: Exception) {
             Log.e(TAG, "append failed: ${e.message}")
         }
@@ -94,8 +100,12 @@ class DonationHistory(private val filesDir: File) {
         return cal.get(Calendar.YEAR)
     }
 
-    private fun serialize(timestampMs: Long, amount: BigDecimal): String =
-        """{"t":$timestampMs,"a":"$amount"}""" + "\n"
+    private fun serialize(timestampMs: Long, amount: BigDecimal, currency: String): String =
+        JsonObject().apply {
+            addProperty("t", timestampMs)
+            addProperty("a", amount.toString())
+            addProperty("c", currency)
+        }.toString() + "\n"
 
     private fun readShards(shards: List<File>): List<Entry> {
         if (shards.isEmpty()) return emptyList()
@@ -122,7 +132,8 @@ class DonationHistory(private val filesDir: File) {
             val obj = JsonParser.parseString(trimmed).asJsonObject
             val t = obj.get("t")?.asLong ?: return null
             val a = obj.get("a")?.asString ?: return null
-            Entry(t, BigDecimal(a))
+            val currency = obj.get("c")?.takeUnless { it.isJsonNull }?.asString
+            Entry(t, BigDecimal(a), currency ?: legacyCurrency())
         } catch (_: Exception) {
             null
         }

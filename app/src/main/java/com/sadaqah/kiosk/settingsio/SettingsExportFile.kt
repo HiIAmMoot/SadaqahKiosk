@@ -4,9 +4,20 @@ import com.google.gson.Gson
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.sadaqah.kiosk.model.Settings
+import com.sadaqah.kiosk.telemetry.UrlVerdict
+
+/** What became of the reporting destination a file may carry. */
+enum class ReportingImport { NOT_IN_FILE, STORED, NOT_STORED }
 
 sealed class ImportResult {
-    data class Success(val settings: Settings, val secrets: Map<String, String>) : ImportResult()
+    data class Success(
+        val settings: Settings,
+        val secrets: Map<String, String>,
+        /** Filled in when the import is applied, not by parsing. */
+        val reporting: ReportingImport = ReportingImport.NOT_IN_FILE,
+        /** The file's update pin, left out because it is older than this app. Filled in like [reporting]. */
+        val ignoredPin: String? = null
+    ) : ImportResult()
     /** The file carries encrypted secrets and no password was supplied. */
     data object PasswordRequired : ImportResult()
     data object WrongPassword : ImportResult()
@@ -34,6 +45,13 @@ object SettingsExportFile {
     const val KEY_TELEMETRY_KEY = "telemetryKey"
 
     private val gson = Gson()
+
+    /** Settings that may be null. Any other field is non-null to the app, and
+     *  Gson will put an explicit null into it anyway. */
+    private val OPTIONAL_FIELDS = setOf("logoUri", "kioskName")
+
+    /** The fields this build reads. Gson skips any other name in a file. */
+    private val SETTINGS_FIELDS = Settings::class.java.declaredFields.map { it.name }.toSet()
 
     /**
      * Builds an export JSON with settings and optionally encrypted secrets.
@@ -120,6 +138,17 @@ object SettingsExportFile {
         return ImportResult.Success(settings, emptyMap())
     }
 
+    /** Stores the file's reporting destination through [save], if it has one. */
+    fun restoreReporting(
+        secrets: Map<String, String>,
+        save: (url: String, key: String) -> UrlVerdict
+    ): ReportingImport {
+        val url = secrets[KEY_TELEMETRY_URL]
+        val key = secrets[KEY_TELEMETRY_KEY]
+        if (url.isNullOrBlank() || key.isNullOrBlank()) return ReportingImport.NOT_IN_FILE
+        return if (save(url, key) is UrlVerdict.Valid) ReportingImport.STORED else ReportingImport.NOT_STORED
+    }
+
     private fun readRoot(json: String): JsonObject? = try {
         JsonParser.parseString(json) as? JsonObject
     } catch (e: Exception) {
@@ -128,10 +157,28 @@ object SettingsExportFile {
 
     private fun readSettings(root: JsonObject): Settings? = try {
         val element = root.get("settings") ?: return null
-        gson.fromJson(element, Settings::class.java)
+        val missing = element.asJsonObject.entrySet()
+            .any { (name, value) -> value.isJsonNull && name in SETTINGS_FIELDS && name !in OPTIONAL_FIELDS }
+        if (missing) {
+            null
+        } else {
+            gson.fromJson(element, Settings::class.java)?.takeIf(::inRange)
+        }
     } catch (e: Exception) {
         null
     }
+
+    private fun inRange(s: Settings): Boolean =
+        s.patternAlpha in 0f..1f &&
+            s.screensaverIdleTimeoutSec >= 1 &&
+            s.screensaverDurationSec >= 1 &&
+            s.thankYouDurationSec >= 0 &&
+            s.maxConsecutiveFailures >= 1 &&
+            s.restartCooldownSec >= 0 &&
+            s.maxRestartsBeforeGiveUp >= 0 &&
+            s.longDowntimeThresholdSec >= 0 &&
+            s.restartCountResetSec >= 0 &&
+            s.autoUpdateGraceDays in 0..90
 
     private fun legacySecrets(root: JsonObject): Map<String, String> {
         val legacyKey = try {

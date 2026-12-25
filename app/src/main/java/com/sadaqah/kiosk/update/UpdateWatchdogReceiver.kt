@@ -41,11 +41,19 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
         // Deferred, not computed here: BackupStore's lazy backupDir calls
         // mkdirs(), so evaluating this on a healthy start would create an empty
         // backup directory on a path that has no business touching one.
+        val packageTime = packageUpdatedAt(context)
+        val unreplaced = prefs(context).getLong(KEY_PACKAGE_TIME_AT_ARM, 0L)
+            .let { it != 0L && it == packageTime }
         val decision = UpdateWatchdogDecision.decide(
             installAttemptedAt = installAttemptedAt,
             lastStartupMs = lastStart,
             installSeq = installSeq,
             heartbeatSeq = heartbeatSeq,
+            installStillPending = unreplaced,
+            nowMs = System.currentTimeMillis(),
+            packageUpdatedAt = packageTime,
+            heartbeatPackageTime = prefs(context).getLong(KEY_LAST_STARTUP_PACKAGE_TIME, 0L)
+                .takeIf { it != 0L },
             backupApkUsable = { BackupStore(context).isBackupUsable() }
         )
         Log.d(
@@ -54,12 +62,28 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                 "heartbeatSeq=$heartbeatSeq decision=$decision"
         )
 
+        if (decision is UpdateWatchdogDecision.Decision.InstallPending) {
+            val next = UpdateWatchdogDecision.nextPendingCheck(
+                prefs(context).getInt(KEY_PENDING_CHECKS, 0), unreplaced
+            )
+            if (next != null) {
+                // The marker stays as armed: re-arming would record the package time of
+                // now, and a replaced build would then read as never replaced.
+                prefs(context).edit().putInt(KEY_PENDING_CHECKS, next).commit()
+                schedule(context, PENDING_CHECK_MS)
+                return
+            }
+        }
+
         // Clear marker so we don't loop on the next boot. commit(): a rollback
         // replaces this process next, and a marker that survives it would be
         // re-armed by BootReceiver on some later, unrelated boot.
         prefs(context).edit().remove(KEY_INSTALL_ATTEMPTED_AT).remove(KEY_INSTALL_SEQ).commit()
 
         when (decision) {
+            is UpdateWatchdogDecision.Decision.InstallPending -> {
+                Log.w("UpdateWatchdog", "Package never replaced — giving up")
+            }
             is UpdateWatchdogDecision.Decision.NoPendingInstall -> {
                 // Unreachable: installAttemptedAt == 0L already returned above.
             }
@@ -87,6 +111,9 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                     prefs(context).edit()
                         .putLong(KEY_ROLLBACK_AT, System.currentTimeMillis())
                         .putString(KEY_ROLLBACK_FROM_VERSION, BuildConfig.VERSION_NAME)
+                        // Kept past the diagnostic above, so this release is not installed again.
+                        .putString(KEY_FAILED_RELEASE_TAG, prefs(context).getString(KEY_INSTALL_TAG, null))
+                        .putString(KEY_FAILED_RELEASE_VERSION, BuildConfig.VERSION_NAME)
                         .commit()
                 } catch (t: Throwable) {
                     Log.e("UpdateWatchdog", "Could not record rollback marker: ${t::class.java.name}")
@@ -121,6 +148,21 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
         const val KEY_ROLLBACK_AT = "update_rollback_at_ms"
         const val KEY_ROLLBACK_FROM_VERSION = "update_rollback_from_version"
 
+        private const val KEY_PACKAGE_TIME_AT_ARM = "update_package_time_at_arm"
+        private const val KEY_PENDING_CHECKS = "update_pending_checks"
+
+        const val PENDING_CHECK_MS = 60_000L
+
+        /** When the package that wrote the heartbeat was installed. */
+        private const val KEY_LAST_STARTUP_PACKAGE_TIME = "update_last_startup_package_time"
+
+        /** Tag of the release being installed. */
+        const val KEY_INSTALL_TAG = "update_install_tag"
+
+        /** The release that was rolled back. Stays until lifted; see [isQuarantined]. */
+        const val KEY_FAILED_RELEASE_TAG = "failed_release_tag"
+        const val KEY_FAILED_RELEASE_VERSION = "failed_release_version"
+
         /** The versionName this kiosk last started under. Always advanced, even
          *  when analytics is off — see DiagnosticEvents.updateInstalled. */
         const val KEY_REPORTED_VERSION = "update_reported_version"
@@ -149,6 +191,7 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                     putLong(KEY_SEQ, seq)
                     putLong(KEY_LAST_STARTUP_MS, now)
                     putString(KEY_LAST_STARTUP_SEQ, UpdateWatchdogDecision.seqTag(now, seq))
+                    putLong(KEY_LAST_STARTUP_PACKAGE_TIME, packageUpdatedAt(ctx))
                 }
             }
         }
@@ -169,6 +212,8 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
                     .putLong(KEY_SEQ, seq)
                     .putLong(KEY_INSTALL_ATTEMPTED_AT, now)
                     .putString(KEY_INSTALL_SEQ, UpdateWatchdogDecision.seqTag(now, seq))
+                    .putLong(KEY_PACKAGE_TIME_AT_ARM, packageUpdatedAt(ctx))
+                    .putInt(KEY_PENDING_CHECKS, 0)
                     .commit()
             }
             schedule(ctx, delayMs)
@@ -227,6 +272,19 @@ class UpdateWatchdogReceiver : BroadcastReceiver() {
             }
             Log.d("UpdateWatchdog", "Armed for +${delayMs}ms")
         }
+
+        /** When this package was last installed or replaced; 0 if unknown. */
+        private fun packageUpdatedAt(ctx: Context): Long = try {
+            ctx.packageManager.getPackageInfo(ctx.packageName, 0).lastUpdateTime
+        } catch (e: Exception) {
+            0L
+        }
+
+        /** When the pending install was armed, or 0. */
+        fun installArmedAt(ctx: Context): Long = prefs(ctx).getLong(KEY_INSTALL_ATTEMPTED_AT, 0L)
+
+        /** An install was committed and the watchdog has not judged it yet. */
+        fun isInstallPending(ctx: Context): Boolean = installArmedAt(ctx) != 0L
 
         fun disarm(ctx: Context) {
             prefs(ctx).edit { remove(KEY_INSTALL_ATTEMPTED_AT).remove(KEY_INSTALL_SEQ) }

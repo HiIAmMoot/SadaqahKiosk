@@ -51,6 +51,15 @@ class UpdateTargetResolutionTest {
         assertNull(resolveUpdateTarget(emptyList(), null).target)
     }
 
+    /** `Hotfix: yes` shortens the wait for a release; it does not turn a preview into one. */
+    @Test
+    fun unpinned_neverTakesAPreviewMarkedAsHotfix() {
+        val hotfixPreview = release("1.3.7", preview = true).copy(body = "Hotfix: yes")
+        assertTrue(hotfixPreview.isHotfix)
+        assertEquals(stable136, resolveUpdateTarget(listOf(hotfixPreview, stable136), null).target)
+        assertNull(resolveUpdateTarget(listOf(hotfixPreview), null).target)
+    }
+
     /** A release flagged pre-release on GitHub is skipped even with a plain tag. */
     @Test
     fun unpinned_skipsGitHubFlaggedPreviewWithPlainVersion() {

@@ -36,9 +36,9 @@ An open-source Android donation kiosk app powered by the [SumUp](https://sumup.c
 - **Auto-update**: device polls a GitHub releases feed, silently installs updates during nightly maintenance, and rolls back via a 60-second watchdog if the new build crashes on startup. Requires device-owner provisioning. See [Auto-Update](#auto-update) below.
 - **Analytics & reporting** (optional, off by default): sends donation totals, the kiosk's own fault reports and its name to a Supabase project you host, so a fleet can be watched from one place. Nothing is configured in the shipped app. The reports identify the kiosk that sent them. See [Analytics](#analytics) and [Privacy](#privacy).
 - **Auto-start on boot**: launches automatically when the device powers on
-- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner
-- **Screensaver** after configurable idle timeout
-- **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh
+- **Device owner / kiosk mode**: optional silent lock-task mode (no blue notification bar) when set as device owner. With device owner, an unpinned kiosk pins itself again after a minute without a touch, unless pairing, the Wi-Fi or Bluetooth panel or an update is holding it open. A manual unpin from settings lasts until 5 minutes pass without a touch in the app (the screensaver and the nightly run end it too)
+- **Screensaver** after configurable idle timeout (60 minutes by default)
+- **Auto-reinitialise** nightly between 02:00 and 02:30 (a fixed minute per kiosk) to keep the SumUp session fresh. A restart that could not happen then is made up at the next quiet moment, and a checkout that shows the session is dead restarts the app too
 - Responsive layout — tuned for Lenovo M9 tablet (800 dp portrait), scales to any Android device
 
 ---
@@ -148,6 +148,7 @@ adb shell dpm remove-active-admin com.sadaqah.kiosk/.KioskDeviceAdminReceiver
 | Connect Card Reader                         | Pairs the SumUp reader (must be logged in first)             |
 | Islamic Blessing when donating              | Toggle between Arabic بارك الله فيكم and localised "thank you" |
 | Export / Import Settings                    | Back up or copy settings between devices as JSON. Secrets are encrypted under a password you choose at export time |
+| Test Mode                                   | Simulates payments and skips the unlock prompt, with a TEST MODE banner on the donation screen. Switches itself off at the nightly maintenance |
 | Analytics & reporting                       | Off by default. Optionally reports donation totals, kiosk faults and the kiosk's name to a Supabase project you run. Identified, not anonymous. See [Analytics](#analytics) |
 | Reset App                                   | Clears all stored data and restarts (double-tap to confirm)  |
 
@@ -187,7 +188,8 @@ fleet rollout.
 `tools/provision/provision.ps1` configures a freshly reset tablet end to end
 in one run: it turns off Lenovo's "recommended apps" welcome screen (the Aura
 app picker, `pm enable com.aura.oobe.lenovo` brings it back), connects wifi,
-stops the screen timing out, mutes the tablet (volumes to their minimum, no
+stops the screen timing out, turns auto-rotate off and keeps the tablet in
+portrait (the app itself is portrait only), mutes the tablet (volumes to their minimum, no
 touch, lock screen or charging sounds), turns on Bluetooth
 and location, enables adaptive brightness, allows screen pinning, turns on
 Lenovo battery charge protection, installs the APK, makes the app device owner,
@@ -290,16 +292,16 @@ The app can update itself directly from a GitHub releases feed — no Play Store
 End-to-end:
 
 1. **Check.** The app polls the configured GitHub repository's `/releases` API ~30 s after startup, again every night between 02:00 and 02:30 (a fixed minute per kiosk), and on demand when the operator opens Settings. Unauthenticated, 60 requests/hour (plenty for daily polling).
-2. **Filter.** Releases must be non-draft, tagged as semver (`v1.3.0`, `1.3.5`, `1.3.5-preview`, …), and have an `.apk` asset attached. Versions below `1.3.0` (the first release with this update system) are excluded. So are versions on a different `major.minor` track than what's installed — see [The versionCode convention](#the-versioncode-convention) below. Previews are listed but never auto-installed — see [Preview releases](#preview-releases).
+2. **Filter.** Releases must be non-draft, tagged as semver (`v1.3.0`, `1.3.5`, `1.3.5-preview`, …), and have an `.apk` asset attached. Versions below `1.3.0` (the first release with this update system) are excluded. So are versions of a lower major than what's installed — see [The versionCode convention](#the-versioncode-convention) below. Previews are listed but never auto-installed — see [Preview releases](#preview-releases).
 3. **Notify (optional).** A red dot appears next to the gear icon on the donation screen, plus a row in Settings → Updates showing `Latest: vX.Y.Z`. Hideable via the **Hide update notifications** toggle.
 4. **Download (background).** During the nightly maintenance window (02:00-02:30), when auto-update is enabled, the target APK is fetched silently to the app's private cache. If a newer release appears mid-grace, the cached APK is discarded and the new one is fetched.
 5. **Validate.** Before installing, the new APK is checked:
    - Same `packageName` as the installed app (`com.sadaqah.kiosk`)
    - Not a versionCode downgrade
    - Signing certificate fingerprint matches the installed app's (SHA-256). Mismatch rejects the install — this is the security boundary that stops a malicious mirror or wrong-keystore build from being silently installed.
-6. **Install.** A backup of the currently-installed APK is copied to internal storage, then a 60-second watchdog `AlarmManager` is armed. The app unpins itself, hides any pairing UI, and commits the install via `PackageInstaller` with `USER_ACTION_NOT_REQUIRED` (silent — device-owner only).
+6. **Install.** A backup of the currently-installed APK is copied to internal storage, then the app unpins itself, hides any pairing UI, and commits the install via `PackageInstaller` with `USER_ACTION_NOT_REQUIRED` (silent — device-owner only). A 60-second watchdog `AlarmManager` is armed just before the commit.
 7. **Relaunch.** The system replaces the APK and broadcasts `MY_PACKAGE_REPLACED`; a registered receiver immediately launches `MainActivity`, which writes a "fresh startup" heartbeat to disk.
-8. **Watchdog.** When the AlarmManager fires (60 s after install), the watchdog reads the heartbeat. If the new build wrote one, install was successful. If it didn't — the new build crashed on startup — the watchdog reinstalls the backup APK to recover the kiosk.
+8. **Watchdog.** When the AlarmManager fires (60 s after install), the watchdog reads the heartbeat. If the new build wrote one, install was successful. If it didn't — the new build crashed on startup — the watchdog reinstalls the backup APK to recover the kiosk. A release that was rolled back this way is not installed automatically again; a newer release, **Install now** or pinning it afresh lifts that.
 
 ### Update timing
 
@@ -309,6 +311,23 @@ End-to-end:
 | Auto-update **on**, target **pinned** (e.g. `1.3.5`) | Install at the next nightly window (02:00-02:30) (no grace — pinning is opt-in consent).                                                                                  |
 | Auto-update **off**          | Notifications still appear; install only happens when the operator taps **Install now** in Settings.                                                       |
 | **Install now** (manual)     | Operator taps the badge or the Settings button → biometric prompt → confirmation screen with the changelog → install begins immediately.                   |
+
+#### Hotfix releases
+
+Put a line reading `Hotfix: yes` in the GitHub release notes (on its own, any capitalisation) to have kiosks on **Latest** install it at the next nightly window, without waiting out the grace period.
+
+- Only kiosks already running 2.1.0 or later read the line. Older ones keep to the normal grace period.
+- Auto-update still has to be on.
+- Pre-releases are never installed automatically, with or without the line.
+
+Before you publish a hotfix:
+
+- **Test it on one kiosk first.** Publish it as a [preview](#preview-releases), pin that kiosk to the version in **Settings**, and only publish it as Latest once it works there. After that, every kiosk on 2.1.0 or later that follows Latest installs it the same night.
+- **Mark the next release too if it follows closely.** If a normal release comes out while some kiosks may not have the hotfix yet, give it the `Hotfix: yes` line as well. Kiosks only go to the newest release, so the ones that missed the hotfix would otherwise wait the full grace period again.
+
+#### Pulling a release
+
+Deleting the newest release, turning it back into a draft or marking it as a pre-release makes kiosks on **Latest** that already installed it go back to the newest release that is left. This applies to kiosks on 2.1.0 or later with auto-update on. They go back after the grace period, or at the next nightly window if the release that is left has the `Hotfix: yes` line.
 
 Preflight gates that block any install path:
 - Not device-owner
@@ -326,7 +345,7 @@ Either marker is enough, so ticking GitHub's checkbox and tagging `-preview` are
 
 A preview is **never** chosen automatically. It doesn't resolve as "Latest", doesn't raise the red dot next to the gear icon, and won't be installed by the 02:00 maintenance window. Kiosks left on the default settings will not see it.
 
-To put a preview on a specific kiosk, open **Settings → Updates → Target version** and pin that kiosk to the preview (e.g. `1.3.5-preview`). Pinning is explicit consent, so the pinned kiosk installs it at the next nightly window (02:00-02:30) with no grace period — or immediately via **Install now**.
+To put a preview on a specific kiosk, open **Settings → Updates → Target version** and pin that kiosk to the preview (e.g. `1.3.5-preview`). Pinning is explicit consent, so the pinned kiosk installs it at the next nightly window (02:00-02:30) with no grace period (auto-update has to be on for that too) — or immediately via **Install now**.
 
 **Preview pins expire by themselves.** A kiosk never has to be collected from preview by hand: as soon as a non-preview release *newer than the pinned preview* appears, the pin resets to **Latest** and the kiosk rejoins the fleet on the normal grace-period schedule.
 
@@ -341,7 +360,7 @@ The comparison is against the preview, not against the newest stable, so pinning
 
 A pin to a stable version never expires; it stays until an operator changes it.
 
-> **Note:** preview builds must still follow [the versionCode convention](#the-versioncode-convention) — `1.3.5-preview` shares versionCode 15 with the rest of the `1.3.x` track. A preview on a *new* minor track can't be rolled back to the old track.
+> **Note:** preview builds must still follow [the versionCode convention](#the-versioncode-convention) — `1.3.5-preview` shares versionCode 15 with the rest of the `1.3.x` track. A preview of a *new* major that carries a higher versionCode can't be rolled back to the old major.
 
 > **Requires 1.3.5 or later.** Builds before `1.3.5` can't parse a pre-release tag at all — they silently ignore any release tagged `-preview`, which is safe but means those kiosks can't be pinned to one. Ship `1.3.5` to the fleet before relying on previews.
 
@@ -361,7 +380,7 @@ If you're migrating from this repository to a fork signed with a different keyst
 
 Android's `PackageInstaller` refuses silent downgrades for non-platform-signed callers. That includes the watchdog rollback path. To keep the kiosk recoverable, the project uses this rule:
 
-**All releases sharing the same `major.minor` share the same `versionCode`. Only bump `versionCode` when you cut a new minor or major — and for a new minor, only once it is stable.**
+**All releases sharing the same major version share the same `versionCode`. Bump `versionCode` only for a new major.**
 
 A `-preview` on a new minor track keeps the **previous** track's `versionCode`. So `1.4.0-preview` ships on 15, alongside `1.3.x`.
 
@@ -375,17 +394,19 @@ This looks like a violation of the rule above and is the point. A preview is the
 | `1.4.0-preview`            | 15          | Stays on the old track so the watchdog can still roll a broken preview back to `1.3.x`.              |
 | `1.4.0`, `1.4.1`, …        | 15          | The exception above: a failing `1.4.0` can still roll back to the `1.3.x` it replaced.              |
 | `1.5.0`, `1.5.1`, …        | 16          | Back to the rule, from the stable cut onward.                                                        |
+| `2.0.x`                    | 16          |                                                                                                      |
+| `2.1.x`                    | 16          |                                                                                                      |
 
 Why it matters:
-- **Watchdog rollback works** when a crashing update has the same versionCode as the backup APK. If a patch in the same minor track is broken, the watchdog can recover the kiosk autonomously.
+- **Watchdog rollback works** when a crashing update has the same versionCode as the backup APK. If a release of the same major is broken, the watchdog can recover the kiosk autonomously.
 - **Cross-track upgrades still work** (`1.4.x → 1.5.0`) because `1.5.0` has a higher versionCode — that's a real upgrade and Android accepts it. `1.3.x → 1.4.0` works too: same versionCode, so Android treats it as a reinstall.
-- **Cross-track downgrades don't work** by design. Once you ship a `1.5.0` to a device, you can't auto-roll-back to `1.4.X`. Plan minor cuts accordingly.
+- **Downgrades to a lower major don't work** by design. Once a device is on `2.x`, it can't auto-roll-back to `1.x`. Plan major cuts accordingly.
 
-When this rule is followed, the target-version dropdown in Settings shows all installable patches: every release in the same `major.minor` track as the current install, plus any higher-track releases as forward upgrades. Releases on lower tracks are hidden. Previews appear in this dropdown too, so they can be pinned by hand.
+When this rule is followed, the target-version dropdown in Settings shows all installable patches: every release of the installed major, older ones included, plus any higher-major releases as forward upgrades. Releases of lower majors are hidden. Previews appear in this dropdown too, so they can be pinned by hand.
 
 ### Caveats
 
-- **No silent cross-track downgrades.** As above — `1.5.X` won't be able to auto-revert to `1.4.X`. Recovery requires a USB flash. Pick minor versions deliberately.
+- **No silent downgrades to a lower major.** As above, `2.x` won't be able to auto-revert to `1.x`. Recovery requires a USB flash. Pick major versions deliberately.
 - **The nightly maintenance window (02:00-02:30)** is the only time auto-update installs unattended. If the device is off or offline in its window, the install is deferred to the following day.
 - **Signature pinning is the security boundary.** The skip-signature toggle exists only for forking the project to a new keystore. Anything more subtle (e.g. a malicious mirror keeping the same package name but a different signing cert) is rejected by default.
 - **Battery/network preflight is strict.** A device below 30% battery will keep deferring nightly until charged.
@@ -424,7 +445,10 @@ Read [Privacy](#privacy) first. The reports identify the kiosk that sent them.
    room. The screen warns if the key does not start with `sb_publishable_`.
 4. Set the kiosk code, the privacy policy URL and the terms URL.
 5. Turn on **Send analytics**, then press **Test connection**. A successful test
-   writes one activation row and is what starts reporting.
+   writes one activation row and is what starts reporting. The test sends only that
+   row; anything already queued follows once it has succeeded. The activation belongs
+   to one destination: saving a different URL or key needs a new test, and a
+   different URL also drops the rows queued for the old one.
 
 The URL must be `https`. The app rejects `http`, a URL carrying a username or
 password, and a URL with a query string or fragment, all at entry rather than at
@@ -574,17 +598,25 @@ default now()` on your side is the cheapest way to see the skew.
 
 ### Diagnostic kinds
 
-Twelve kinds, with a fixed severity each. Reference for query authors, not a
+Twenty kinds, with a fixed severity each unless the table says otherwise. Reference for query authors, not a
 constraint.
 
 | Kind | Severity | Emitted when | `detail` |
 |---|---|---|---|
-| `crash` | error | An uncaught exception reaches the handler | `thread`, `main` |
+| `crash` | error | An uncaught exception reaches the handler | `thread`, `main`, `exception_message` |
 | `restart_triggered` | error | Repeated failures crossed the auto-restart threshold | `reason`, `outcome` (`restarted` or `gave_up`) |
-| `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `message`, `closed_by` |
-| `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `message`, `closed_by` |
-| `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by` |
-| `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `message` |
+| `sumup_session_expired` | warn | SumUp said it was logged out on a kiosk that had been logged in; at most one per 30 minutes | `age_ms` since the last real login, context |
+| `sumup_login` | info | SumUp answered a login; at most one per `trigger` every 10 minutes | `sdk_code`, `silent`, `trigger` (`startup`, `nightly_restart`, `reinit`, `recovery`, `backoff`, `manual`), `since_last_fresh_login_s`, `duration_ms`, `closed_by` |
+| `sumup_login_needed` | error | The kiosk can't log in to SumUp by itself and needs staff; at most once a day | `reason` (`gave_up`: the restart limit is used up, the silent login is still retried every hour; `login_form`: three silent logins in a row were still on screen after 20 seconds with the network up, retrying has stopped), context |
+| `sumup_session_restart` | warn | The app restarted itself for a fresh SumUp session | `reason` (`nightly`, `owed`, `session_lost`), `session_age_s`, context |
+| `sumup_reinit_failed` | error | SumUp login failed after a reinitialise | `code`, `cause`, `closed_by`, context |
+| `card_reader_connect_failed` | warn | The reader page returned without a connection | `code`, `cause`, `closed_by`, context |
+| `card_reader_page_timeout` | warn | The pairing page was still open when the timeout fired | `closed_by`, context |
+| `checkout_failed` | warn, or info when the donor cancelled | A checkout came back without a success; at most 20 an hour | `code`, `cause`, context |
+| `checkout_no_reader` | warn | A checkout failed with no reader connected | `code`, `cause`, context |
+| `checkout_result_lost` | warn | SumUp gave no checkout result within 10 minutes | `checkout_id`, `amount`, `currency`, context |
+| `checkout_interrupted` | warn | The app started again while a checkout was still open; the donor may have been charged | `checkout_id`, `amount`, `currency`, context |
+| `checkout_status_unknown` | warn | SumUp could not say whether the payment went through (code 15) | `checkout_id`, `amount`, `currency`, context |
 | `bluetooth_watchdog_fired` | warn | The watchdog switched Bluetooth back on | `off_ms` |
 | `network_outage` | warn | An outage exceeded the configured threshold | `downtime_ms`, `threshold_ms` |
 | `update_installed` | info | A new build's first run after replacement | `from`, `to` |
@@ -592,7 +624,20 @@ constraint.
 | `update_rollback` | error | The watchdog restored the backup APK | `outcome`, `from_version` |
 | `kiosk_name` | info | At start, on name or kiosk code change, when analytics is switched on, after a successful **Test connection** | `name` |
 
-`message` carries the SumUp SDK's own error text, redacted and length-bounded.
+"Context" is the kiosk's state at that moment: `sdk_logged_in`, `reader_connected`,
+`bt_on`, `net_validated`, `app_phase` (`grid`, `settings`, `screensaver`, `checkout`
+or `maintenance:<reason>`), `since_login_s`, `since_prepare_s`, `since_bt_cycle_s`,
+`since_screensaver_s`, `uptime_s`, `restart_count` and `result_extras` (the names of
+the fields SumUp returned, not their values). A field that could not be read, or has
+not happened yet, is left out. Where SumUp returned a message there are also
+`msg_phrase` (the known wording it matched, or `other`), `msg_len`, `msg_script`
+(`latin`, `arabic`, `cyrillic` or `other`) and `sumup_message`.
+
+`sumup_message` is SumUp's own error text, and `exception_message` the text of a
+crash's exceptions. Both have the affiliate key and long token-like runs blanked,
+control characters removed and are cut at 300 characters. SumUp's wording can
+include a SumUp transaction reference. To stop sending both, set
+`DiagnosticEvents.INCLUDE_SUMUP_TEXT` to `false` and build your own release.
 `closed_by` is present only when the app itself closed the SumUp page, for example
 a screensaver or a pairing timeout; its absence is what marks a genuine
 operator-facing failure. `detail` and `stack_trace` are absent rather than null
@@ -656,11 +701,11 @@ app/src/main/java/com/sadaqah/kiosk/
     └── Color.kt
 ```
 
-Settings are persisted to `SharedPreferences` as JSON (Gson). Donation history lives in app-private internal storage as year-sharded JSON-lines files. The SumUp SDK handles all payment processing; this app never touches card data.
+Settings are persisted to `SharedPreferences` as JSON (Gson). Donation history lives in app-private internal storage as year-sharded JSON-lines files. Each donation keeps the currency it was made in, and totals are shown per currency; donations recorded before that count as the currency the kiosk was set to when it was upgraded. The SumUp SDK handles all payment processing; this app never touches card data.
 
 ### SumUp SDK version
 
-The project is **deliberately pinned to merchant-sdk 5.0.4**. Newer versions (6.x, 7.x) crash the app during the reinitialise cycle the kiosk runs at 02:00 and after a network outage, which makes them unusable for unattended operation. The pin will be revisited once a release after 7.1.0 ships with that fixed.
+The app uses **merchant-sdk 7.2.0**, set in `gradle/libs.versions.toml`. It fixes the crash on repeated initialisation that had kept the project on 5.0.4. The kiosk reinitialises the SDK at night and after a network outage, so test both on a bench kiosk with a card reader before releasing a newer version.
 
 ---
 
@@ -771,7 +816,7 @@ Diagnostic events (faults the kiosk notices about itself, plus its current kiosk
 | Field | Contents |
 |---|---|
 | `occurred_at` | Device clock |
-| `kind` | One of twelve kinds, listed under [Analytics](#analytics) |
+| `kind` | One of twenty kinds, listed under [Analytics](#analytics) |
 | `severity` | `info`, `warn` or `error`, fixed per kind |
 | `detail` | A small JSON object whose shape depends on the kind |
 | `stack_trace` | Crash reports only, redacted and capped at 8 KB |
@@ -785,8 +830,9 @@ Activation records, written when **Test connection** first succeeds:
 | `terms_url` | Same, for terms |
 
 The `detail` object is structured JSON, not a log line. It carries thread names, restart
-reasons, downtime in milliseconds, version strings, SumUp result codes, on some
-kinds the SumUp SDK's own error message, and on `kiosk_name` the operator's free-text kiosk name. The full per-kind list is in the
+reasons, downtime in milliseconds, version strings, SumUp result codes, the kiosk's state
+when something with SumUp went wrong, SumUp's own error text, the message of a crash's
+exception, and on `kiosk_name` the operator's free-text kiosk name. The full per-kind list is in the
 [Analytics](#analytics) section.
 
 ### What is never sent
@@ -806,8 +852,9 @@ stays on the device.
 
 ### Crash reports
 
-A crash report carries the exception's stack trace. It is redacted before it is
-written to disk, not before it is sent, because the queue file survives a crash and
+A crash report carries the exception's stack trace (class names and lines) and, as
+`exception_message`, the messages of the exception and its causes. It is redacted
+before it is written to disk, not before it is sent, because the queue file survives a crash and
 could be pulled off a device.
 
 Redaction does two things and no more:
@@ -820,25 +867,24 @@ Redaction does two things and no more:
 The 32-character floor is deliberate: at a lower threshold the redactor destroys
 ordinary class names in every stack trace and the report stops being useful. The consequence is that shorter secrets are not caught,
 and a value containing `/` is measured in the runs between the slashes rather than
-as a whole. Package names, file paths, line numbers, thread names and exception
-messages all survive by design, because they are the reason the trace was collected.
+as a whole. Package names, file paths, line numbers and thread names survive by
+design, because they are the reason the trace was collected.
 
 The trace is then truncated to 8 KB.
 
 ### SumUp transaction identifiers
 
 The app never reads a SumUp transaction code. No field carries one and nothing in
-this repository constructs an event containing one.
+this repository constructs an event containing one. `checkout_id` in the checkout
+diagnostics is the kiosk's own random id, which it hands to SumUp as the foreign
+transaction id so a payment can be looked up in SumUp's dashboard. It is sent, with the
+amount and currency, when a checkout ends without a clear answer: no result within 10 minutes, an app
+restart while it was open, or SumUp not knowing whether the money moved.
 
-We stop short of saying it can never appear. Three diagnostic kinds forward the
-SumUp SDK's own error message into `detail` after redaction, and the redactor's
-floor is 32 characters, above the length of a SumUp transaction code. The SDK is a
-pinned closed binary, so nothing in this repository can show what strings it puts
-in an error message. If it ever embeds a transaction code in one, that code would
-reach the diagnostics table.
-
-This is recorded as inferred rather than demonstrated in
-[docs/known-debt.md](docs/known-debt.md), along with what would settle it.
+SumUp's own error text is another matter. Since 2.1.0 diagnostics carry it, as
+`sumup_message`, and SumUp can put a transaction reference in it. A crash report's
+`exception_message` can carry the same. Treat the diagnostics table as data that may
+hold SumUp transaction references.
 
 ### Turning it off
 

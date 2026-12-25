@@ -193,6 +193,39 @@ class TranslationsTest {
         }
     }
 
+    /** SumUp's error text is sent since 2.1.0, so no language may still promise that nothing
+     *  of SumUp's transactions is, and each has to say the text goes out. */
+    @Test
+    fun `the disclosure says SumUp's messages are sent`() {
+        Language.entries.forEach { language ->
+            val s = TranslationManager.stringsFor(language)
+            assertFalse("${language.code} still promises it", s.disclosureNeverBody.contains("SumUp"))
+            assertTrue("${language.code} does not say it", s.disclosureSendsHealth.contains("SumUp"))
+        }
+    }
+
+    /** A checkout without a clear result goes out with our reference, amount and currency. */
+    @Test
+    fun `the disclosure says what an unclear payment sends`() {
+        val expected = mapOf(
+            Language.DUTCH   to "Bij een betaling zonder duidelijke uitkomst ook onze betalingsreferentie, het bedrag en de valuta.",
+            Language.ENGLISH to "For a payment without a clear result, also our payment reference, the amount and the currency.",
+            Language.GERMAN  to "Bei einer Zahlung ohne klares Ergebnis auch unsere Zahlungsreferenz, Betrag und Währung.",
+            Language.FRENCH  to "Pour un paiement sans résultat clair, aussi notre référence de paiement, le montant et la devise.",
+            Language.SPANISH to "Si un pago queda sin resultado claro, también nuestra referencia de pago, el importe y la moneda.",
+            Language.ITALIAN to "Per un pagamento senza esito chiaro, anche il nostro riferimento di pagamento, l'importo e la valuta.",
+            Language.TURKISH to "Sonucu belli olmayan bir ödemede ayrıca bizim ödeme referansımız, tutar ve para birimi.",
+            Language.ARABIC  to "وعند دفعة بلا نتيجة واضحة، يُرسل أيضًا مرجع الدفع الخاص بنا والمبلغ والعملة.",
+        )
+        assertEquals("every language is covered", Language.entries.toSet(), expected.keys)
+        expected.forEach { (lang, sentence) ->
+            assertTrue(
+                "${lang.code} disclosureSendsHealth does not say it",
+                TranslationManager.stringsFor(lang).disclosureSendsHealth.endsWith(" $sentence")
+            )
+        }
+    }
+
     /** The affiliate key settings screen ships in every language, with the approved nl/en wording. */
     @Test
     fun `every language defines the affiliate key texts`() {

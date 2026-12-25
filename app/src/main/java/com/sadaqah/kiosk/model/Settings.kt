@@ -14,7 +14,7 @@ data class Settings(
     val useArabicThankYou: Boolean = true,
     val screensaverStyle: String = "scrolling",
     val screensaverCustomMessage: String = "",
-    val screensaverIdleTimeoutSec: Int = 600,
+    val screensaverIdleTimeoutSec: Int = 3600,
     val screensaverDurationSec: Int = 60,
     val thankYouDurationSec: Int = 3,
     val testMode: Boolean = false,
@@ -39,10 +39,9 @@ data class Settings(
     // Credentials are deliberately NOT here — they live in TelemetryCredentials so
     // they never reach the settings JSON except through the encrypted export path.
     val analyticsEnabled: Boolean = false,
-    /** Wall-clock instant this kiosk first successfully reported: stamped once,
-     *  the first time "Test connection" succeeds. 0 = never. Never overwritten
-     *  after that, so it answers "when did this kiosk start reporting", not
-     *  "is it currently reporting". */
+    /** Wall-clock instant "Test connection" first succeeded for the destination
+     *  now configured, and what lets flushes run. 0 = not activated. Later tests
+     *  keep it; saving a different URL or key sets it back to 0. */
     val analyticsActivatedAtMs: Long = 0L,
     val analyticsPrivacyPolicyUrl: String = "",
     val analyticsTermsUrl: String = "",
@@ -80,3 +79,18 @@ data class Settings(
      *  and friends carry restrictions and privacy baggage for no benefit here. */
     val installId: String = ""
 )
+
+/**
+ * The one-time move to the hour-long screensaver default. A kiosk without a
+ * saved value, or still on the old 10 minutes, gets 3600; anything else stays.
+ */
+fun migrateScreensaverIdle(savedSec: Int?): Int =
+    if (savedSec == null || savedSec == 600) 3600 else savedSec
+
+/**
+ * Only saved settings are migrated, and only once. Provisioning starts a new
+ * tablet before pushing its payload; using up the marker on that empty start
+ * would leave a 10 minutes imported afterwards in place.
+ */
+fun shouldRunScreensaverMigration(hasSavedJson: Boolean, alreadyMigrated: Boolean): Boolean =
+    hasSavedJson && !alreadyMigrated

@@ -295,4 +295,75 @@ class UpdateWatchdogDecisionTest {
     fun aNonEmptyBackupWithNoRecordedSizeIsUsable() {
         assertTrue(UpdateWatchdogDecision.isBackupUsable(lengthBytes = 8_192L, recordedSizeBytes = null))
     }
+
+    /** Nothing was replaced yet, so there is nothing to judge or to roll back. */
+    @Test
+    fun anInstallThatHasNotLandedYetIsStillPending() {
+        assertEquals(
+            UpdateWatchdogDecision.Decision.InstallPending,
+            UpdateWatchdogDecision.decide(
+                installAttemptedAt = 1_000L, lastStartupMs = 999L,
+                installStillPending = true, backupApkUsable = { true }
+            )
+        )
+    }
+
+    /** The old build restarting in the meantime proves nothing about the new one. */
+    @Test
+    fun aHeartbeatOfTheOldBuildDoesNotCloseAPendingInstall() {
+        assertEquals(
+            UpdateWatchdogDecision.Decision.InstallPending,
+            UpdateWatchdogDecision.decide(
+                installAttemptedAt = 1_000L, lastStartupMs = 2_000L,
+                installStillPending = true, backupApkUsable = { true }
+            )
+        )
+    }
+
+    private fun decideAfterReplace(
+        nowMs: Long,
+        heartbeatPackageTime: Long? = null,
+        lastStartupMs: Long = 999L
+    ) = UpdateWatchdogDecision.decide(
+        installAttemptedAt = 1_000L,
+        lastStartupMs = lastStartupMs,
+        nowMs = nowMs,
+        packageUpdatedAt = 500_000L,
+        heartbeatPackageTime = heartbeatPackageTime,
+        backupApkUsable = { true }
+    )
+
+    /** Replaced just before the check: the new build has not had time to draw a frame. */
+    @Test
+    fun aPackageReplacedJustNowIsCheckedAgainLater() {
+        assertEquals(UpdateWatchdogDecision.Decision.InstallPending, decideAfterReplace(nowMs = 500_001L))
+        assertEquals(UpdateWatchdogDecision.Decision.InstallPending, decideAfterReplace(nowMs = 589_999L))
+        assertEquals(UpdateWatchdogDecision.Decision.RollBack, decideAfterReplace(nowMs = 590_000L))
+    }
+
+    @Test
+    fun aHealthyHeartbeatFromTheNewPackageNeedsNoWaiting() {
+        assertEquals(
+            UpdateWatchdogDecision.Decision.HealthyStart,
+            decideAfterReplace(nowMs = 500_001L, heartbeatPackageTime = 500_000L, lastStartupMs = 500_001L)
+        )
+    }
+
+    @Test
+    fun aHeartbeatFromTheReplacedPackageProvesNothing() {
+        for (stale in listOf(null, 400_000L)) {
+            assertEquals(
+                UpdateWatchdogDecision.Decision.RollBack,
+                decideAfterReplace(nowMs = 600_000L, heartbeatPackageTime = stale, lastStartupMs = 450_000L)
+            )
+        }
+    }
+
+    @Test
+    fun waitingForTheReplacementIsBoundedAndTheStartWindowIsNotCounted() {
+        assertEquals(1, UpdateWatchdogDecision.nextPendingCheck(0, unreplaced = true))
+        assertEquals(10, UpdateWatchdogDecision.nextPendingCheck(9, unreplaced = true))
+        assertNull(UpdateWatchdogDecision.nextPendingCheck(10, unreplaced = true))
+        assertEquals(10, UpdateWatchdogDecision.nextPendingCheck(10, unreplaced = false))
+    }
 }

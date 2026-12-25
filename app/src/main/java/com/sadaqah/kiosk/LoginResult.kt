@@ -19,6 +19,10 @@ object LoginResult {
      */
     fun isLoggedIn(activityResultCode: Int, hasData: Boolean, sumUpResultCode: Int): Boolean =
         (activityResultCode == 1 && hasData) ||
-            activityResultCode == SUMUP_CODE_ALREADY_LOGGED_IN ||
+            isAlreadyLoggedIn(activityResultCode, sumUpResultCode)
+
+    /** SumUp answered from a session it already held instead of logging in. */
+    fun isAlreadyLoggedIn(activityResultCode: Int, sumUpResultCode: Int): Boolean =
+        activityResultCode == SUMUP_CODE_ALREADY_LOGGED_IN ||
             sumUpResultCode == SUMUP_CODE_ALREADY_LOGGED_IN
 }

@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,13 +24,16 @@ class ApkInstaller(private val context: Context) {
     sealed class Result {
         data object Success : Result()
         data class Failed(val status: Int, val message: String) : Result()
+        /** Committed, but no status arrived: Android may still install it. */
+        data object Unknown : Result()
     }
 
     companion object {
         private const val INSTALL_STATUS_TIMEOUT_MS = 45_000L
     }
 
-    suspend fun install(apkFile: File): Result = withContext(Dispatchers.IO) {
+    /** [beforeCommit] runs once the APK is staged, right before the commit. */
+    suspend fun install(apkFile: File, beforeCommit: () -> Unit = {}): Result = withContext(Dispatchers.IO) {
         val installer = context.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
             setAppPackageName(context.packageName)
@@ -50,12 +54,7 @@ class ApkInstaller(private val context: Context) {
                 val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999)
                 val msg = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""
                 Log.d("ApkInstaller", "session=$sessionId status=$status msg=$msg")
-                when (status) {
-                    PackageInstaller.STATUS_SUCCESS -> deferred.complete(Result.Success)
-                    PackageInstaller.STATUS_PENDING_USER_ACTION ->
-                        deferred.complete(Result.Failed(status, "user_action_required"))
-                    else -> deferred.complete(Result.Failed(status, msg))
-                }
+                deferred.complete(installResult(status, msg))
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -81,30 +80,20 @@ class ApkInstaller(private val context: Context) {
                     Intent(action).setPackage(context.packageName),
                     piFlags
                 )
+                beforeCommit()
                 session.commit(pi.intentSender)
                 // A missing status broadcast (observed on some OEM ROMs when
                 // the installer service is killed mid-verification) must not
                 // suspend forever: that leaves showUpdatingOverlay up with no
                 // recovery route besides the watchdog.
                 //
-                // This bounds only the wait for the broadcast AFTER commit, not
-                // the install. It is deliberately NOT claimed to beat the
-                // watchdog's 60s: UpdateManager arms that before the whole-APK
-                // copyTo into the session above, which on slow eMMC can take
-                // fifteen seconds or more, so `commit + 45s` can land after
-                // `arm + 60s` and the watchdog can still win. Neither ordering
-                // is guaranteed, and tuning this number cannot make one; the
-                // real fix is arming after the session write, which is recorded
-                // as debt rather than done here.
-                //
-                // 45s is generous for verifying and committing this app's APK
-                // even on slow kiosk storage. The residual risk is symmetric
-                // and worth stating: a genuinely slow install reported as
-                // Failed is one the finally then disarms, so a bricked build
-                // that eventually succeeds would not be rolled back.
+                // This bounds only the wait for the broadcast after commit, not
+                // the install, which is why running out of time is Unknown.
                 withTimeoutOrNull(INSTALL_STATUS_TIMEOUT_MS) { deferred.await() }
-                    ?: Result.Failed(-998, "timeout waiting for install status")
+                    ?: installResult(null, "")
             }
+        } catch (c: CancellationException) {
+            throw c
         } catch (e: Exception) {
             Log.e("ApkInstaller", "session commit failed: ${e.message}")
             Result.Failed(-1, "commit: ${e.message}")
@@ -114,4 +103,12 @@ class ApkInstaller(private val context: Context) {
             try { context.unregisterReceiver(receiver) } catch (_: Exception) {}
         }
     }
+}
+
+/** [status] is PackageInstaller's answer to the commit, or null if none arrived in time. */
+internal fun installResult(status: Int?, message: String): ApkInstaller.Result = when (status) {
+    null -> ApkInstaller.Result.Unknown
+    PackageInstaller.STATUS_SUCCESS -> ApkInstaller.Result.Success
+    PackageInstaller.STATUS_PENDING_USER_ACTION -> ApkInstaller.Result.Failed(status, "user_action_required")
+    else -> ApkInstaller.Result.Failed(status, message)
 }

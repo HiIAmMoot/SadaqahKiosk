@@ -22,6 +22,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings as AndroidSettings
 import android.util.Log
 import android.widget.Toast
@@ -46,6 +47,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.lifecycleScope
+import com.sadaqah.kiosk.model.migrateScreensaverIdle
+import com.sadaqah.kiosk.model.shouldRunScreensaverMigration
 import com.sadaqah.kiosk.model.Settings
 import com.sadaqah.kiosk.model.SettingsBootstrap
 import com.sadaqah.kiosk.model.SettingsImport
@@ -58,6 +61,7 @@ import com.sadaqah.kiosk.donations.DonationHistory
 import com.sadaqah.kiosk.recovery.*
 import com.sadaqah.kiosk.screens.*
 import com.sadaqah.kiosk.settingsio.ImportResult
+import com.sadaqah.kiosk.settingsio.ReportingImport
 import com.sadaqah.kiosk.settingsio.SettingsExportFile
 import com.sadaqah.kiosk.telemetry.*
 import com.sadaqah.kiosk.update.FirstFrameStartup
@@ -66,6 +70,7 @@ import com.sadaqah.kiosk.update.SemVer
 import com.sadaqah.kiosk.update.UpdateManager
 import com.sadaqah.kiosk.update.UpdateState
 import com.sadaqah.kiosk.update.UpdateWatchdogReceiver
+import com.sadaqah.kiosk.update.updateConfirmValid
 import java.time.Instant
 import com.sumup.merchant.reader.api.SumUpAPI
 import com.sumup.merchant.reader.api.SumUpLogin
@@ -83,6 +88,8 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
@@ -92,6 +99,25 @@ import java.util.Locale
 import java.util.concurrent.Executors
 
 private const val INACTIVITY_BOUNCE_MS = 5L * 60 * 1000 // 5 min on settings / custom-amount → back to donation
+/** How long the screen must be untouched before the app retries a login by itself. */
+private const val LOGIN_RETRY_IDLE_MS = 60_000L
+private const val SESSION_UNPROVEN_KEY = "sumup_session_unproven"
+private const val LOGIN_FORM_FAILURES_KEY = "sumup_login_form_failures"
+private const val LOGIN_NEEDED_AT_KEY = "sumup_login_needed_at"
+/** Long enough for the donor to read that the payment failed. */
+private const val SESSION_RESTART_DELAY_MS = 5_000L
+/** When SumUp last logged in for real, to learn how long its token lives. */
+private const val SUMUP_LOGIN_AT_KEY = "sumup_login_at"
+/** Why the app last restarted itself for a fresh session, for the next start to read. */
+private const val FRESH_SESSION_REASON_KEY = "sumup_fresh_session_reason"
+/** A restart for a fresh SumUp session is still owed; see [SessionRefresh]. */
+private const val SESSION_REFRESH_PENDING_KEY = "sumup_refresh_pending"
+/** The currency of donations recorded before each one stored its own. */
+private const val LEGACY_CURRENCY_KEY = "legacy_donation_currency"
+private const val PENDING_CHECKOUT_KEY = "pending_checkout"
+/** Hash of the destination the activation belongs to. */
+private const val TELEMETRY_DESTINATION_KEY = "telemetry_destination"
+private const val SCREENSAVER_IDLE_MIGRATED_KEY = "screensaver_idle_migrated_2_0_4"
 
 /** How often a flush is retried while the screensaver stays up. The screensaver
  *  coming up already flushes once; this exists because that attempt can be
@@ -119,9 +145,9 @@ private const val BLUETOOTH_OFF_RECOVERY_MS = 60L * 1000
 private const val PROVISIONING_CONSUMED_RUN_ID_KEY = "provisioning_consumed_run_id"
 
 /** Outlives any single Activity instance on purpose: a provisioning run must
- *  survive the config-change recreation that a rotation, locale change or
- *  dark-mode toggle would otherwise trigger mid-import (this Activity
- *  declares no `android:configChanges`), which `lifecycleScope` — cancelled
+ *  survive the config-change recreation that a locale or font-size change
+ *  would otherwise trigger mid-import (the manifest only handles rotation,
+ *  screen size and dark mode in place), which `lifecycleScope` — cancelled
  *  at `onDestroy` — cannot. Never explicitly cancelled: every path through
  *  `runProvisioning` ends in `Runtime.getRuntime().exit(0)`, so nothing
  *  outlives the one attempt it was created for. */
@@ -145,6 +171,10 @@ private val provisioningScope = CoroutineScope(SupervisorJob() + Dispatchers.Def
 @Volatile
 private var provisioningInFlight = false
 
+/** Set by the first [MainActivity.onCreate] of this process, so a recreation can be told
+ *  from a restart. */
+private var processStarted = false
+
 /** The two reads [AnalyticsPresenter.view] needs beyond `settings`, cached
  *  together so they land in Activity state as one atomic assignment rather
  *  than two (which would let composition observe one refreshed and one
@@ -163,10 +193,40 @@ class MainActivity : FragmentActivity() {
     private var pairingUnpinJob: Job? = null
     /** Reads Android's lock state back after a pin attempt; see [startAppPinning]. */
     private var pinVerifyJob: Job? = null
-    /** Staff unpinned by hand in settings. Holds until the screensaver starts. */
+    /** Staff unpinned by hand in settings. Ends after 5 min without a touch, and
+     *  when the screensaver or the nightly run starts. */
     private var manualUnpinHold = false
-    /** True from the moment SumUp's checkout opens until its result arrives. */
-    private var checkoutOpen = false
+    /** Open from the moment SumUp's checkout launches until its result arrives. */
+    private val openCheckout = OpenCheckout(SystemClock::elapsedRealtime, ::onCheckoutResultLost)
+    private val checkoutOpen: Boolean get() = openCheckout.isOpen
+    /** elapsedRealtime before which the card reader counts as settling; see [PaymentGate]. */
+    private var paymentReadyAtMs = 0L
+    /** The tapped amount waiting for the reader to settle; the UI ignores taps while set. */
+    private var pendingPaymentAmount by mutableStateOf<String?>(null)
+    private var pendingPaymentJob: Job? = null
+    /** A checkout lost the SumUp session and neither a payment nor a real login has succeeded
+     *  since; see [SessionRecovery]. On disk, because the repair is a process restart. */
+    private var sessionUnproven: Boolean
+        get() = sessionUnprovenState
+        set(value) {
+            sessionUnprovenState = value
+            prefs.edit { putBoolean(SESSION_UNPROVEN_KEY, value) }
+        }
+    private var sessionRefreshPending: Boolean
+        get() = sessionRefreshPendingState
+        set(value) {
+            sessionRefreshPendingState = value
+            prefs.edit { putBoolean(SESSION_REFRESH_PENDING_KEY, value) }
+        }
+    // Compose state so the screen follows the two flags; loaded in onCreate.
+    private var sessionUnprovenState by mutableStateOf(false)
+    private var sessionRefreshPendingState by mutableStateOf(false)
+    private val sessionBlocked: Boolean
+        get() = SessionRefresh.blocks(sessionUnproven, sessionRefreshPending, settings.testMode)
+    /** True while nightly maintenance runs; taps are refused so none can start in the middle of it. */
+    private var maintenanceHold = false
+    /** Completed by the login result while a silent login is waited for; see [silentLoginAttempt]. */
+    private var silentLoginResult: CompletableDeferred<LoginOutcome>? = null
     /** Closes an interactive SumUp login screen left open; see [authenticate]. */
     private var interactiveLoginTimeoutJob: Job? = null
     private var wifiReconnectJob: Job? = null
@@ -176,6 +236,11 @@ class MainActivity : FragmentActivity() {
     private var silentLoginWatchdogJob: Job? = null
     private var loginRetryJob: Job? = null
     private var loginInFlight = false
+    private val loginBackoff = LoginBackoff()
+    private val expiryBreaker = ExpiryBreaker()
+    /** Held by whoever is logging in again behind the maintenance screen, so two such paths
+     *  can't end each other's screen or login. */
+    private val reinitMutex = Mutex()
     private var firstFrameDone = false
     private var loginClosedForOutage = false
     /** The nightly maintenance loop (02:00-02:30). Held so there is exactly one of it
@@ -184,6 +249,7 @@ class MainActivity : FragmentActivity() {
     private var connectivityPollJob: Job? = null
     private var wifiCycleJob: Job? = null
     private var bluetoothCycleJob: Job? = null
+    private var radioGraceJob: Job? = null
     private var savedNetworkFallbackJob: Job? = null
     private var cardReaderPageTimeoutJob: Job? = null
     private var bluetoothWatchdogJob: Job? = null
@@ -205,8 +271,12 @@ class MainActivity : FragmentActivity() {
 
     private val bluetoothRecoveryManager = BluetoothRecoveryManager(BLUETOOTH_OFF_RECOVERY_MS)
 
-    /** Amount of the most recently initiated payment, stashed at makePayment() time. */
-    private var lastPaymentAmount: BigDecimal? = null
+    /** The checkout out with SumUp, on disk so a recreated activity can still record it. */
+    private val pendingCheckouts = PendingCheckoutStore(
+        read = { prefs.getString(PENDING_CHECKOUT_KEY, null) },
+        // commit: the record must be on disk before SumUp takes the screen.
+        write = { json -> prefs.edit(commit = true) { putString(PENDING_CHECKOUT_KEY, json) } }
+    )
     lateinit var donationHistory: DonationHistory
         private set
     private lateinit var restartManager: RestartManager
@@ -249,6 +319,19 @@ class MainActivity : FragmentActivity() {
         TelemetryCredentials(KeystoreSecretStore(this))
     }
     private val telemetryStatusStore: TelemetryStatusStore by lazy { PrefsStatusStore(this) }
+    private val destinationBinding: DestinationBinding by lazy {
+        DestinationBinding(
+            telemetryCredentials, telemetryOutbox, telemetryStatusStore,
+            readBound = { prefs.getString(TELEMETRY_DESTINATION_KEY, null) },
+            writeBound = { prefs.edit { putString(TELEMETRY_DESTINATION_KEY, it) } },
+            clearActivation = {
+                if (settings.analyticsActivatedAtMs != 0L) {
+                    settings = settings.copy(analyticsActivatedAtMs = 0L)
+                    saveSettings(settings)
+                }
+            }
+        )
+    }
     private val telemetryManager: TelemetryManager by lazy {
         TelemetryManager(
             outbox = telemetryOutbox,
@@ -256,15 +339,18 @@ class MainActivity : FragmentActivity() {
             statusStore = telemetryStatusStore,
             posterFor = { UrlConnectionPoster() },
             runtime = {
+                destinationBinding.adopt()
                 TelemetryRuntime(
                     enabled = settings.analyticsEnabled,
                     activated = settings.analyticsActivatedAtMs != 0L,
                     identity = EventIdentity.from(settings, BuildConfig.VERSION_NAME),
                     privacyPolicyUrl = settings.analyticsPrivacyPolicyUrl,
-                    termsUrl = settings.analyticsTermsUrl
+                    termsUrl = settings.analyticsTermsUrl,
+                    boundDestination = prefs.getString(TELEMETRY_DESTINATION_KEY, null)
                 )
             },
-            networkAvailable = { isOnlineNow() }
+            networkAvailable = { isOnlineNow() },
+            onActivated = { destinationBinding.confirm(it) }
         )
     }
 
@@ -305,10 +391,36 @@ class MainActivity : FragmentActivity() {
     var resetState by mutableStateOf(false)
     var mustRefresh by mutableStateOf(false)
     var showThankYou by mutableStateOf(false)
-    var maintenanceReason by mutableStateOf<MaintenanceReason?>(null)
+    private var maintenanceState by mutableStateOf<MaintenanceReason?>(null)
+    var maintenanceReason: MaintenanceReason?
+        get() = maintenanceState
+        set(value) {
+            if (value != null) dropPendingPayment() else if (maintenanceState != null) holdPayments()
+            maintenanceState = value
+        }
     var showCustomAmountScreen by mutableStateOf(false)
     var customAmountInput by mutableStateOf("")
-    var isScreensaverActive by mutableStateOf(false)
+    private var screensaverState by mutableStateOf(false)
+    var isScreensaverActive: Boolean
+        get() = screensaverState
+        set(value) {
+            if (screensaverState && !value) screensaverEndedAt = SystemClock.elapsedRealtime()
+            screensaverState = value
+        }
+
+    // For SumUp diagnostics, all elapsedRealtime; 0 = not in this process.
+    private var screensaverEndedAt = 0L
+    private var readerPreparedAt = 0L
+    private var bluetoothCycledAt = 0L
+    /** The login now out with SumUp, for its `sumup_login` row. */
+    private var loginTrigger = LoginTrigger.MANUAL
+    private var loginSilent = false
+    private var loginStartedAt = 0L
+    /** False once the network drops while that login is out. */
+    private var loginNetworkHeld = true
+    private val loginReportLimiter = LoginReportLimiter()
+    private val checkoutReportLimiter = CheckoutReportLimiter()
+    private val sessionExpiredReportLimiter = SessionExpiredReportLimiter()
     var lastInteractionTime by mutableLongStateOf(System.currentTimeMillis())
     var isNetworkAvailable by mutableStateOf(true)
     var firstLogIn by mutableStateOf(true)
@@ -352,7 +464,8 @@ class MainActivity : FragmentActivity() {
     private var analyticsBackoffTickerJob: Job? = null
     var analyticsTestState by mutableStateOf<TestConnectionState>(TestConnectionState.Idle)
     var setupStatusFromOffline by mutableStateOf(false)
-    var showUpdateConfirm by mutableStateOf(false)
+    /** Release the operator opened the update confirmation for; null when it is closed. */
+    var updateConfirmTag by mutableStateOf<String?>(null)
     var showUpdatingOverlay by mutableStateOf(false)
     lateinit var updateManager: UpdateManager
         private set
@@ -362,6 +475,26 @@ class MainActivity : FragmentActivity() {
 
         prefs = getSharedPreferences("app_prefs", MODE_PRIVATE)
         ColorHistory.init(prefs)
+        sessionUnprovenState = prefs.getBoolean(SESSION_UNPROVEN_KEY, false)
+        sessionRefreshPendingState = prefs.getBoolean(SESSION_REFRESH_PENDING_KEY, false)
+        // A fresh process logs in to SumUp afresh, which is all an owed restart was for.
+        if (!processStarted) {
+            processStarted = true
+            sessionRefreshPending = false
+        }
+        // Stamped on the first start that finds saved settings, before provisioning or an
+        // import can change the currency.
+        if (!prefs.contains(LEGACY_CURRENCY_KEY)) {
+            prefs.getString("settings", null)?.let {
+                val currency = parseStoredSettings(it).currency
+                prefs.edit { putString(LEGACY_CURRENCY_KEY, currency) }
+            }
+        }
+        // Recreated while SumUp is in front: its result is still coming.
+        val restoredAtMs = System.currentTimeMillis()
+        pendingCheckouts.peek()
+            ?.takeIf { it.stillOpen(recreated = savedInstanceState != null, nowMs = restoredAtMs) }
+            ?.let { openCheckout.opened(ageMs = (restoredAtMs - it.startedAtMs).coerceAtLeast(0L)) }
 
         // Provision, then restart. Deliberately not applied into this onCreate:
         // SecretsCrypto runs 600_000 PBKDF2 iterations, which is seconds on kiosk
@@ -451,6 +584,13 @@ class MainActivity : FragmentActivity() {
         // authenticate() carries the same guard internally and was reading the
         // same unloaded value, so neither layer caught it.
         var loginAfterFirstFrame = false
+        // Read once: only the start that follows the restart is that restart's.
+        val startupTrigger = when (prefs.getString(FRESH_SESSION_REASON_KEY, null)) {
+            null -> LoginTrigger.STARTUP
+            "session_lost" -> LoginTrigger.RECOVERY
+            else -> LoginTrigger.NIGHTLY_RESTART
+        }
+        prefs.edit { remove(FRESH_SESSION_REASON_KEY) }
         savedAffiliateKey = prefs.getString("affiliate_key", null).orEmpty()
         // Loaded in test mode too: switching test mode off later lands on a login
         // screen that hides the field, so the key must already be in place.
@@ -485,7 +625,7 @@ class MainActivity : FragmentActivity() {
         // the same URI are no-ops.
         LogoColorExtractor.refresh(this, settings.logoUri)
 
-        donationHistory = DonationHistory(this)
+        donationHistory = DonationHistory(this) { prefs.getString(LEGACY_CURRENCY_KEY, null) }
         // Bootstrap this device's own installId and donation-stats anchor. Runs
         // unconditionally — not gated on "did we have stored settings?" — so a
         // genuinely fresh install gets both on its first boot, not its second.
@@ -616,12 +756,33 @@ class MainActivity : FragmentActivity() {
             saveSettings(settings)
         }
 
+        // Migration: the screensaver default moved from 10 minutes to an hour.
+        // Runs once, on the first start with saved settings, so 600 chosen by
+        // hand or imported after that is left alone.
+        if (shouldRunScreensaverMigration(
+                hasSavedJson = json != null,
+                alreadyMigrated = prefs.getBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, false),
+            )
+        ) {
+            val saved = settings.screensaverIdleTimeoutSec
+                .takeIf { json?.contains("\"screensaverIdleTimeoutSec\"") == true }
+            val idleSec = migrateScreensaverIdle(saved)
+            if (idleSec != settings.screensaverIdleTimeoutSec) {
+                settings = settings.copy(screensaverIdleTimeoutSec = idleSec)
+                saveSettings(settings)
+            }
+            prefs.edit { putBoolean(SCREENSAVER_IDLE_MIGRATED_KEY, true) }
+        }
+
         val store = SharedPreferencesStore(prefs)
         restartManager = RestartManager(store, settings)
         networkRecoveryManager = NetworkRecoveryManager(settings)
 
         drainUpdateDiagnostics()
         reportKioskName(force = false)
+        // A checkout cut off by a crash, restart or power loss may still have been charged.
+        pendingCheckouts.takeLeftover(recreated = savedInstanceState != null)
+            ?.let { reportCheckout(DiagnosticKind.CHECKOUT_INTERRUPTED, it) }
 
         updateManager = UpdateManager(
             context = this,
@@ -655,7 +816,9 @@ class MainActivity : FragmentActivity() {
                 prefs.edit(commit = true) {}
             },
             onNotification = { n -> showUpdateNotification(n) },
-            prepareForInstall = { prepareForSelfUpdate() }
+            prepareForInstall = { prepareForSelfUpdate() },
+            coverForHold = { hideSystemBars() },
+            paymentBusy = { paymentBusy() }
         )
 
         // Fire an initial check 30s after startup so we don't slow boot or step
@@ -686,10 +849,22 @@ class MainActivity : FragmentActivity() {
             override fun onReceive(context: Context, intent: Intent) {
                 val state = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1)
                 isBluetoothEnabled = state == BluetoothAdapter.STATE_ON
+                radioGraceJob?.cancel()
                 if (!isBluetoothEnabled) {
                     // No autoPinJob cancel: Bluetooth off no longer blocks pinning.
                     bluetoothRecoveryManager.onBluetoothOff()
                 } else {
+                    // The radio came back outside a deliberate cycle, which wakes the
+                    // reader itself.
+                    if (!isBluetoothCycling()) {
+                        // Held from now, so no tap starts a checkout during the grace.
+                        holdPayments()
+                        radioGraceJob = lifecycleScope.launch {
+                            delay(PaymentGate.RADIO_GRACE_MS)
+                            prepareCardReader()
+                            holdPayments()
+                        }
+                    }
                     bluetoothRecoveryManager.onBluetoothOn()
                     scheduleAutoPinIfReady()
                 }
@@ -710,14 +885,22 @@ class MainActivity : FragmentActivity() {
             SadaqahKioskTheme {
                 LaunchedEffect(Unit) {
                     var prepareCounter = 0
+                    // lastInteractionTime of the quiet stretch already re-pinned for.
+                    var idleRepinTried = 0L
                     while (true) {
                         delay(10000L) // Check every 10 seconds
                         val idleTime = System.currentTimeMillis() - lastInteractionTime
                         val screensaverDelay = settings.screensaverIdleTimeoutSec * 1000L
 
-                        if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null) {
+                        var screensaverJustRan = false
+                        // Not during a checkout: its touches never reach us, and the
+                        // screensaver takes the reader away.
+                        if (idleTime > screensaverDelay && !isScreensaverActive && isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null && !checkoutOpen) {
                             isScreensaverActive = true
+                            updateConfirmTag = null
+                            discardCustomAmount()
                             Log.d("Screensaver", "Activated after idle")
+                            dropPendingPayment()
                             disconnectCardReader()
                             // The app's own definition of "nobody is using this",
                             // and it has already released the card reader on the
@@ -728,6 +911,34 @@ class MainActivity : FragmentActivity() {
                             // and catches a pin Android dropped.
                             manualUnpinHold = false
                             ensurePinned("screensaver")
+                            screensaverJustRan = true
+                        }
+
+                        // A deliberate unpin doesn't stay open forever. The
+                        // idle re-pin below then pins.
+                        if (PinPolicy.manualHoldExpired(manualUnpinHold, idleTime)) {
+                            manualUnpinHold = false
+                            Log.d("ScreenPin", "Manual unpin ended after ${idleTime}ms idle")
+                        }
+
+                        // One try per quiet stretch; an ignored request has its
+                        // own retry in startAppPinning.
+                        val locked = isLockTaskActive()
+                        if (locked) {
+                            idleRepinTried = 0L
+                        } else if (PinPolicy.idleRepinDue(
+                                idleMs = idleTime,
+                                lastInteractionTime = lastInteractionTime,
+                                triedFor = idleRepinTried,
+                                systemLocked = locked,
+                                shouldBePinned = PinPolicy.shouldBePinned(pinInputs(locked)),
+                                autoPinPending = autoPinJob?.isActive == true,
+                                lockTaskPermitted = isLockTaskPermitted(),
+                                screensaverJustRan = screensaverJustRan,
+                            )
+                        ) {
+                            idleRepinTried = lastInteractionTime
+                            ensurePinned("idle")
                         }
 
                         // Inactivity bounce: after 5 min of no interaction on either
@@ -736,11 +947,18 @@ class MainActivity : FragmentActivity() {
                         // doesn't hang the kiosk in those screens.
                         val onSettingsStack = isEditingSettings
                         val onCustomAmount = showCustomAmountScreen
-                        if (idleTime > INACTIVITY_BOUNCE_MS && (onSettingsStack || onCustomAmount)) {
+                        // A newer release closes a confirmation given for the old one.
+                        if (!updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag)) {
+                            updateConfirmTag = null
+                        }
+                        val onUpdateConfirm = updateConfirmTag != null
+                        if (idleTime > INACTIVITY_BOUNCE_MS && (onSettingsStack || onCustomAmount || onUpdateConfirm)) {
                             Log.d("InactivityBounce", "Returning to donation grid after ${idleTime}ms idle")
                             showCustomAmountScreen = false
                             customAmountInput = ""
+                            updateConfirmTag = null
                             isEditingSettings = false
+                            if (onSettingsStack) holdPayments()
                             isPickingColor = false
                             showSetupStatus = false
                             setupStatusFromOffline = false
@@ -757,12 +975,15 @@ class MainActivity : FragmentActivity() {
                             lastInteractionTime = System.currentTimeMillis()
                         }
 
+                        retryLoginWhenDue()
+                        restartIfSessionRefreshDue()
+
                         val onDonationScreen = isLoggedIn && !isEditingSettings && !showThankYou && maintenanceReason == null
                         if (onDonationScreen || isScreensaverActive) {
                             prepareCounter++
                             if (prepareCounter >= 30) { // 30 × 10s = 5 minutes
                                 prepareCounter = 0
-                                prepareCardReader()
+                                if (!renewExpiredSession()) prepareCardReader()
                             }
                         } else {
                             prepareCounter = 0
@@ -786,6 +1007,7 @@ class MainActivity : FragmentActivity() {
                     },
                     connectCardReader = { connectCardReader() },
                     makePayment = { amount -> makePayment(amount) },
+                    pendingPaymentAmount = pendingPaymentAmount,
                     settings = settings,
                     onSettingsChange = { onSettingsChange(it) },
                     openColorPicker = { label -> openColorPicker(label) },
@@ -804,6 +1026,7 @@ class MainActivity : FragmentActivity() {
                     onShowCustomAmountScreen = { showCustomAmountScreen = it },
                     reinitSumUp = ::reinitSumUp,
                     maintenanceReason = maintenanceReason,
+                    sessionBlocked = sessionBlocked,
                     onOfflineSettingsClick = ::onOfflineSettingsClick,
                     isScreensaverActive = isScreensaverActive,
                     onResetScreensaver = ::resetScreensaver,
@@ -858,7 +1081,7 @@ class MainActivity : FragmentActivity() {
                     analyticsTestState = analyticsTestState,
                     onAnalyticsToggleEnabled = { enabled -> onSettingsChange(settings.copy(analyticsEnabled = enabled)) },
                     onAnalyticsSaveDestination = { url, key ->
-                        val verdict = telemetryCredentials.save(url, key)
+                        val verdict = saveTelemetryDestination(url, key)
                         refreshAnalyticsSnapshot()
                         // Only a stored destination is worth disclosing: a save
                         // the credentials layer rejected configured nothing, so
@@ -927,7 +1150,7 @@ class MainActivity : FragmentActivity() {
                     onLogout = { logout() },
                     updateState = updateManager.state,
                     showUpdatingOverlay = showUpdatingOverlay,
-                    showUpdateConfirm = showUpdateConfirm,
+                    showUpdateConfirm = updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag),
                     latestUpdate = updateManager.latestKnown,
                     hasUpdateAvailable = updateManager.hasActionableUpdate() && !settings.hideUpdatePrompts,
                     currentVersionLabel = updateManager.currentVersion,
@@ -954,13 +1177,13 @@ class MainActivity : FragmentActivity() {
             heartbeat = { UpdateWatchdogReceiver.recordHeartbeat(this) },
             afterFirstFrame = {
                 firstFrameDone = true
-                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true)
+                if (loginAfterFirstFrame) authenticate(affiliateKey, startup = true, trigger = startupTrigger)
             }
         )
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        if (requestCode == 3) checkoutOpen = false
+        if (requestCode == 3) openCheckout.closed()
         if (requestCode == 1) {
             loginInFlight = false
             startupLoginWaiting = false
@@ -982,11 +1205,13 @@ class MainActivity : FragmentActivity() {
                 cancelSilentLoginWatchdog()
                 interactiveLoginTimeoutJob?.cancel()
                 interactiveLoginTimeoutJob = null
+                reportLoginResult(resultCode, data, closedBy)
                 val loginSucceeded = LoginResult.isLoggedIn(
                     resultCode,
                     data != null,
                     data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                 )
+                if (loginSucceeded) countLoginForm(closedBy, succeeded = true)
                 if (PinPolicy.isLoginTimeoutClose(closedBy, loginSucceeded)) {
                     // Closed by our own 10-min timeout: nobody was logging in,
                     // so this is no SumUp failure. Back to the kiosk, relock.
@@ -994,6 +1219,10 @@ class MainActivity : FragmentActivity() {
                     // This close settles any outage close racing it too; a stale
                     // flag would swallow the next real login.
                     loginClosedForOutage = false
+                    stopPairingUnpin()
+                    scheduleAutoPinIfReady()
+                } else if (SilentLogin.isLateTimeoutClose(closedBy, loginSucceeded)) {
+                    Log.d("SumUpLogin", "Late result of a timed-out silent login \u2014 suppressing")
                     stopPairingUnpin()
                     scheduleAutoPinIfReady()
                 } else if (loginClosedForOutage) {
@@ -1025,8 +1254,16 @@ class MainActivity : FragmentActivity() {
                     // again. Zeroing restart_count here would make
                     // MAX_RESTARTS unreachable for that entire fault class.
                     // See RestartManager.clearReinitFailures's KDoc.
-                    restartManager.clearReinitFailures()
-                    scheduleRestartCounterReset()
+                    val alreadyLoggedIn = LoginResult.isAlreadyLoggedIn(
+                        resultCode,
+                        data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    )
+                    if (SessionRecovery.clearsReinitFailures(sessionUnproven, alreadyLoggedIn)) {
+                        restartManager.clearReinitFailures()
+                        scheduleRestartCounterReset()
+                    }
+                    sessionUnproven = SessionRecovery.staysUnproven(sessionUnproven, alreadyLoggedIn)
+                    if (!alreadyLoggedIn) prefs.edit { putLong(SUMUP_LOGIN_AT_KEY, System.currentTimeMillis()) }
                     if (firstLogIn) {
                         firstLogIn = false
                         if (ReaderStartupPolicy.openReaderPage(hasSavedCardReader())) {
@@ -1054,22 +1291,36 @@ class MainActivity : FragmentActivity() {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpLogin", "Login failed", errorCode, data)
-                    Toast.makeText(this, "${strings.logInFailed}: $errorMessage", Toast.LENGTH_LONG).show()
+                    countLoginForm(closedBy, succeeded = false)
+                    // Not SumUp's message: it comes in SumUp's own language. It is in the log.
+                    Toast.makeText(this, strings.logInFailed, Toast.LENGTH_LONG).show()
                     val result = restartManager.recordReinitFailure()
+                    val snapshot = sumUpSnapshot(data)
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                     reportRestart(
                         result,
                         DiagnosticKind.SUMUP_REINIT_FAILED,
                         {
-                            DiagnosticEvents.sumUpFailureDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
-                                closedBy = closedBy
+                            withSumUp(
+                                DiagnosticEvents.sumUpFailureDetail(
+                                    errorCode,
+                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                                    closedBy = closedBy
+                                ),
+                                snapshot,
+                                sumUpMessage
                             )
                         },
                         "reinit_failures"
                     )
                     handleRestartResult(result, "reinit_failures")
                 }
+                silentLoginResult?.complete(
+                    SilentLogin.outcome(
+                        loggedIn = loginSucceeded,
+                        interrupted = closedBy == "teardown" || !isNetworkAvailable
+                    )
+                )
             }
             2 -> {
                 cardReaderPageTimeoutJob?.cancel()
@@ -1093,22 +1344,24 @@ class MainActivity : FragmentActivity() {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
                     logSumUpFailure("SumUpReader", "Card reader connect failed", errorCode, data)
-                    val userMessage = when {
-                        errorMessage.contains("timeout", ignoreCase = true) -> strings.cardReaderTimeout
-                        errorMessage.contains("not found", ignoreCase = true) -> strings.cardReaderNotFound
-                        errorCode == SumUpAPI.Response.ResultCode.ERROR_NO_CONNECTIVITY -> strings.noConnection
-                        else -> "${strings.connectionFailed}: $errorMessage"
-                    }
-                    Toast.makeText(this, userMessage, Toast.LENGTH_LONG).show()
+                    Toast.makeText(
+                        this, cardReaderFailureMessage(errorMessage, errorCode, strings), Toast.LENGTH_LONG
+                    ).show()
                     val result = restartManager.recordCardReaderFailure()
+                    val snapshot = sumUpSnapshot(data)
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
                     reportRestart(
                         result,
                         DiagnosticKind.CARD_READER_CONNECT_FAILED,
                         {
-                            DiagnosticEvents.sumUpFailureDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
-                                closedBy = closedBy
+                            withSumUp(
+                                DiagnosticEvents.sumUpFailureDetail(
+                                    errorCode,
+                                    DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                                    closedBy = closedBy
+                                ),
+                                snapshot,
+                                sumUpMessage
                             )
                         },
                         "card_reader_failures"
@@ -1117,6 +1370,8 @@ class MainActivity : FragmentActivity() {
                 }
             }
             3 -> {
+                // SumUp's screen took the touches, so idle time starts again here.
+                lastInteractionTime = System.currentTimeMillis()
                 if (resultCode == 1 && data != null) {
                     Toast.makeText(this, strings.paymentSuccessful, Toast.LENGTH_SHORT).show()
                     // Broad clear is deliberate here, unlike the login-success
@@ -1126,22 +1381,35 @@ class MainActivity : FragmentActivity() {
                     // just that login succeeded.
                     restartManager.clearCounters()
                     scheduleRestartCounterReset()
-                    // Append to donation history if tracking is on.
-                    if (settings.donationTrackingEnabled) {
-                        lastPaymentAmount?.let { donationHistory.append(it) }
+                    sessionUnproven = false
+                    expiryBreaker.reset()
+                    pendingCheckouts.settle { checkout ->
+                        val amount = runCatching { BigDecimal(checkout.amountPlain) }.getOrNull()
+                            ?: return@settle
+                        // Append to donation history if tracking is on.
+                        if (settings.donationTrackingEnabled) {
+                            donationHistory.append(amount, checkout.currency)
+                        }
+                        // A sibling of the line above, never nested inside it:
+                        // donationTrackingEnabled governs the on-panel history
+                        // screen and nothing else. Tying telemetry to it would mean
+                        // an operator who hides the local history for privacy at the
+                        // panel silently stops all remote reporting too. Telemetry
+                        // has its own master switch, checked inside eventFor.
+                        appendDonationTelemetry(amount, checkout.currency)
                     }
-                    // A sibling of the line above, never nested inside it:
-                    // donationTrackingEnabled governs the on-panel history
-                    // screen and nothing else. Tying telemetry to it would mean
-                    // an operator who hides the local history for privacy at the
-                    // panel silently stops all remote reporting too. Telemetry
-                    // has its own master switch, checked inside eventFor.
-                    lastPaymentAmount?.let { appendDonationTelemetry(it) }
-                    lastPaymentAmount = null
                     showThankYouScreen()
                 } else {
                     val errorMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE) ?: "Unknown error"
                     val errorCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, -1) ?: -1
+                    // Money may have moved: no donation record and no replay, but leave a
+                    // trail to check against SumUp's dashboard.
+                    if (errorCode == SumUpAPI.Response.ResultCode.ERROR_UNKNOWN_TRANSACTION_STATUS) {
+                        pendingCheckouts.peek()?.let {
+                            reportCheckout(DiagnosticKind.CHECKOUT_STATUS_UNKNOWN, it, data)
+                        }
+                    }
+                    pendingCheckouts.discard()
                     logSumUpFailure("SumUpPayment", "Payment failed", errorCode, data)
 
                     val userMessage = when (errorCode) {
@@ -1149,9 +1417,25 @@ class MainActivity : FragmentActivity() {
                         SumUpAPI.Response.ResultCode.ERROR_NO_CONNECTIVITY -> strings.noInternetConnection
                         SumUpAPI.Response.ResultCode.ERROR_NOT_LOGGED_IN -> strings.notLoggedIn
                         SumUpAPI.Response.ResultCode.ERROR_GEOLOCATION_REQUIRED -> strings.locationRequired
-                        else -> "${strings.paymentFailed}: $errorMessage"
+                        else -> "${strings.paymentFailed} ($errorCode)"
                     }
                     Toast.makeText(this, userMessage, Toast.LENGTH_LONG).show()
+                    val snapshot = sumUpSnapshot(data, phase = "checkout")
+                    val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
+                    val cause = DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
+                    if (checkoutReportLimiter.allow(SystemClock.elapsedRealtime())) {
+                        reportDiagnostic(
+                            DiagnosticKind.CHECKOUT_FAILED,
+                            detail = {
+                                withSumUp(
+                                    DiagnosticEvents.sumUpFailureDetail(errorCode, cause, closedBy = null),
+                                    snapshot,
+                                    sumUpMessage
+                                )
+                            },
+                            severity = DiagnosticEvents.checkoutSeverity(errorCode, cause)
+                        )
+                    }
                     // isCardReaderConnected (the field) is unusable here: disconnectCardReader()
                     // sets it false from the idle screensaver path and never restores it, so it
                     // reads false in steady state and would fire on every declined card. Ask the
@@ -1161,11 +1445,15 @@ class MainActivity : FragmentActivity() {
                     } catch (t: Throwable) { false }
                     if (!readerPresent) {
                         reportDiagnostic(DiagnosticKind.CHECKOUT_NO_READER, detail = {
-                            DiagnosticEvents.checkoutNoReaderDetail(
-                                errorCode,
-                                DiagnosticEvents.classifySumUpResult(errorCode, errorMessage)
+                            withSumUp(
+                                DiagnosticEvents.checkoutNoReaderDetail(errorCode, cause),
+                                snapshot,
+                                sumUpMessage
                             )
                         })
+                    }
+                    if (isLoggedIn && SessionRecovery.onCheckoutFailure(errorCode, sdkReportsLoggedIn())) {
+                        recoverLostSession(errorCode, errorMessage, data)
                     }
                 }
             }
@@ -1173,14 +1461,342 @@ class MainActivity : FragmentActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
+    private fun sdkReportsLoggedIn(): Boolean = try {
+        SumUpAPI.isLoggedIn()
+    } catch (t: Throwable) {
+        true
+    }
+
     /**
-     * @notice Writes SumUp's own result text to logcat so a bench session can see
-     *  what SumUp said behind a diagnostic cause.
-     * @dev Logcat only, by design: this text can name a transaction, and the
-     *  donor disclosure promises no transaction identifier leaves the tablet.
-     *  It must never be passed to a diagnostic row or any telemetry payload;
-     *  those carry only the closed [SumUpFailureCause] set. Logs the raw extra,
-     *  not the "Unknown error" fallback, so a missing message reads as null.
+     * Stops payments after a checkout showed the session is gone, and restarts the app for a
+     * fresh one. A silent login is only the fallback when a restart is refused. The failed
+     * donation is not replayed.
+     */
+    private fun recoverLostSession(errorCode: Int, errorMessage: String, data: Intent?) {
+        Log.w("SumUpLogin", "Session lost during checkout (code $errorCode)")
+        val snapshot = sumUpSnapshot(data, phase = "checkout")
+        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
+        dropPendingPayment()
+        isLoggedIn = false
+        sessionUnproven = true
+        // So a network restore or the backoff retries the login if nothing below can.
+        autoLoginPending = true
+        // Owed until a fresh process starts, which clears it. Set now, so it survives this one
+        // dying before the restart below.
+        sessionRefreshPending = true
+        // Offline there is nothing to restart for yet, and no restart is counted.
+        val restart = if (isNetworkAvailable) restartManager.recordSessionRestart() else null
+        reportRestart(
+            restart ?: RestartResult.BELOW_THRESHOLD,
+            DiagnosticKind.SUMUP_REINIT_FAILED,
+            {
+                withSumUp(
+                    DiagnosticEvents.sumUpFailureDetail(
+                        errorCode,
+                        DiagnosticEvents.classifySumUpResult(errorCode, errorMessage),
+                        closedBy = null
+                    ),
+                    snapshot,
+                    sumUpMessage
+                )
+            },
+            "session_lost"
+        )
+        if (restart == null) return
+        if (restart == RestartResult.RESTART) {
+            lifecycleScope.launch {
+                reinitMutex.withLock {
+                    maintenanceReason = MaintenanceReason.Reinitializing
+                    delay(SESSION_RESTART_DELAY_MS)
+                    relaunchForFreshSession("session_lost")
+                }
+            }
+        } else {
+            Log.w("SumUpLogin", "Restart refused ($restart) \u2014 logging in again instead")
+            reloginSilently()
+        }
+    }
+
+    /**
+     * Logs in again when SumUp says it is logged out. Checked from the idle loop and before a
+     * checkout.
+     * @return whether the session had expired
+     */
+    private fun renewExpiredSession(): Boolean {
+        val expired = SessionExpiry.hasExpired(
+            testMode = settings.testMode,
+            appLoggedIn = isLoggedIn,
+            online = isNetworkAvailable,
+            paymentOrMaintenance = paymentBusy() || maintenanceHold || maintenanceReason != null,
+            sdkLoggedIn = ::sdkReportsLoggedIn
+        )
+        if (!expired) return false
+        Log.w("SumUpLogin", "SumUp says it is logged out \u2014 logging in again")
+        expiryBreaker.expired(SystemClock.elapsedRealtime())
+        if (sessionExpiredReportLimiter.allow(SystemClock.elapsedRealtime())) {
+            val lastLoginAt = prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L)
+            val snapshot = sumUpSnapshot()
+            reportDiagnostic(DiagnosticKind.SUMUP_SESSION_EXPIRED, detail = {
+                withSumUp(
+                    DiagnosticEvents.sessionExpiredDetail(System.currentTimeMillis(), lastLoginAt),
+                    snapshot,
+                    message = null
+                )
+            })
+        }
+        isLoggedIn = false
+        autoLoginPending = true
+        reloginSilently()
+        return true
+    }
+
+    /** Called from the idle loop: makes up an owed restart once nothing is in the way. */
+    private fun restartIfSessionRefreshDue() {
+        val due = SessionRefresh.due(
+            pending = sessionRefreshPending,
+            inputs = NightlyRefreshPolicy.Inputs(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                online = isNetworkAvailable,
+                updating = showUpdatingOverlay,
+                editingSettings = isEditingSettings,
+                maintenanceActive = maintenanceHold || maintenanceReason != null || reinitMutex.isLocked,
+                paymentOpen = paymentBusy() || showThankYou,
+            ),
+            idleMs = System.currentTimeMillis() - lastInteractionTime,
+            blocked = sessionBlocked
+        )
+        // Touches in SumUp's screens and the Wi-Fi panel don't reach the idle clock.
+        if (!due || loginInFlight || isConnectingCardReader || isReconnectingWifi) return
+        SessionRefresh.relaunchIfAllowed(restartManager) { relaunchForFreshSession("owed") }
+    }
+
+    /** A silent login behind the maintenance screen. */
+    private fun reloginSilently() {
+        lifecycleScope.launch {
+            reinitMutex.withLock {
+                maintenanceReason = MaintenanceReason.Reinitializing
+                try {
+                    reauthenticateSilently(LoginTrigger.RECOVERY)
+                    if (isLoggedIn) prepareCardReader()
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    // Nothing catches it above us; the backoff tries again.
+                    Log.e("SumUpLogin", "Silent re-login threw: ${t::class.java.name}: ${t.message}")
+                } finally {
+                    if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+                }
+            }
+        }
+    }
+
+    private fun countLoginForm(closedBy: String?, succeeded: Boolean) {
+        val previous = prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0)
+        val count = LoginGiveUp.formFailures(
+            previous, loginSilent, closedBy, succeeded, loginNetworkHeld
+        )
+        // On disk: restarts don't bring stored credentials back.
+        if (count != previous) prefs.edit { putInt(LOGIN_FORM_FAILURES_KEY, count) }
+    }
+
+    private fun reportLoginNeeded(reason: String) {
+        val now = System.currentTimeMillis()
+        if (!LoginGiveUp.reportDue(now, prefs.getLong(LOGIN_NEEDED_AT_KEY, 0L))) return
+        prefs.edit { putLong(LOGIN_NEEDED_AT_KEY, now) }
+        Log.w("SumUpLogin", "Staff have to log in ($reason)")
+        val snapshot = sumUpSnapshot()
+        reportDiagnostic(DiagnosticKind.SUMUP_LOGIN_NEEDED, detail = {
+            withSumUp(DiagnosticEvents.loginNeededDetail(reason), snapshot, message = null)
+        })
+    }
+
+    /** Called from the idle loop: a logged-out kiosk keeps trying on a [LoginBackoff]. */
+    private fun retryLoginWhenDue() {
+        val waiting = !settings.testMode && !isLoggedIn && autoLoginPending
+        val gaveUp = restartManager.gaveUpReported
+        if (waiting && !loginInFlight) {
+            val formFailures = prefs.getInt(LOGIN_FORM_FAILURES_KEY, 0)
+            LoginGiveUp.staffReason(gaveUp, formFailures)?.let(::reportLoginNeeded)
+            if (LoginGiveUp.stopsRetrying(formFailures)) return
+        }
+        val due = loginBackoff.due(
+            nowMs = SystemClock.elapsedRealtime(),
+            waiting = waiting,
+            // Not while someone may be working the screen, or another login is under way.
+            mayRun = isNetworkAvailable && !loginInFlight && firstFrameDone && !isEditingSettings &&
+                maintenanceReason == null && !reinitMutex.isLocked &&
+                System.currentTimeMillis() - lastInteractionTime >= LOGIN_RETRY_IDLE_MS,
+            hourly = gaveUp
+        )
+        if (!due) return
+        Log.i("SumUpLogin", "Still logged out \u2014 trying the silent login again")
+        lifecycleScope.launch {
+            reinitMutex.withLock {
+                if (!isLoggedIn) silentLoginAttempt(LoginTrigger.BACKOFF)
+                if (isLoggedIn) prepareCardReader()
+            }
+        }
+    }
+
+    /**
+     * A silent login that waits for SumUp's answer, with one retry. Callers hold the
+     * maintenance screen up around it.
+     */
+    private suspend fun reauthenticateSilently(trigger: LoginTrigger): LoginOutcome = SilentLogin.withOneRetry(
+        attempt = { silentLoginAttempt(trigger) },
+        mayRetry = {
+            isNetworkAvailable && !loginInFlight &&
+                maintenanceReason == MaintenanceReason.Reinitializing
+        },
+        sleep = { delay(it) }
+    )
+
+    private suspend fun silentLoginAttempt(trigger: LoginTrigger): LoginOutcome {
+        if (!isNetworkAvailable) return LoginOutcome.Interrupted
+        val pending = CompletableDeferred<LoginOutcome>()
+        silentLoginResult?.complete(LoginOutcome.Interrupted)
+        silentLoginResult = pending
+        try {
+            authenticate(affiliateKey, silent = true, trigger = trigger)
+        } catch (t: Throwable) {
+            Log.e("SumUpLogin", "Silent login did not start: ${t::class.java.name}: ${t.message}")
+            if (silentLoginResult === pending) silentLoginResult = null
+            countSilentLoginTimeout()
+            isLoggedIn = false
+            autoLoginPending = true
+            return LoginOutcome.Failed
+        }
+        // Test mode logs in on the spot and launches nothing.
+        if (settings.testMode) pending.complete(LoginOutcome.Success)
+        var outcome = withTimeoutOrNull(SilentLogin.RESULT_TIMEOUT_MS) { pending.await() }
+        if (silentLoginResult === pending) silentLoginResult = null
+        if (outcome == null) {
+            // Or no login would ever be tried again: the screen never answered.
+            loginInFlight = false
+            startupLoginWaiting = false
+            syntheticCloseLogin = SilentLogin.TIMEOUT_CLOSE_LABEL
+            finishActivity(1)
+            outcome = if (isNetworkAvailable) LoginOutcome.Failed else LoginOutcome.Interrupted
+            if (outcome == LoginOutcome.Failed) {
+                Log.w("SumUpLogin", "Silent login gave no result")
+                countSilentLoginTimeout()
+            }
+        }
+        if (outcome == LoginOutcome.Failed) {
+            isLoggedIn = false
+            // So a network restore retries it.
+            autoLoginPending = true
+        }
+        return outcome
+    }
+
+    /** A login result counts its own failure; a login that never answered is counted here. */
+    private fun countSilentLoginTimeout() {
+        val result = restartManager.recordReinitFailure()
+        val snapshot = sumUpSnapshot()
+        reportRestart(
+            result,
+            DiagnosticKind.SUMUP_REINIT_FAILED,
+            {
+                withSumUp(
+                    DiagnosticEvents.sumUpFailureDetail(
+                        DiagnosticEvents.SUMUP_CODE_NO_RESULT,
+                        DiagnosticEvents.classifySumUpResult(DiagnosticEvents.SUMUP_CODE_NO_RESULT, null),
+                        closedBy = "login_watchdog"
+                    ),
+                    snapshot,
+                    message = null
+                )
+            },
+            "reinit_failures"
+        )
+        handleRestartResult(result, "reinit_failures")
+    }
+
+    /**
+     * The kiosk's state for a SumUp diagnostic, read on the main thread at the moment of the
+     * failure. Every read is guarded: a diagnostic must not break the path it reports.
+     */
+    private fun sumUpSnapshot(result: Intent? = null, phase: String? = null): SumUpContext {
+        fun <T> read(value: () -> T?): T? = try { value() } catch (t: Throwable) { null }
+        val now = SystemClock.elapsedRealtime()
+        fun since(at: Long) = DiagnosticEvents.secondsSince(at, now)
+        return SumUpContext(
+            sdkLoggedIn = read { SumUpAPI.isLoggedIn() },
+            readerConnected = read { SumUpAPI.isCardReaderConnected() },
+            btOn = read { bluetoothAdapter()?.isEnabled },
+            netValidated = read { isOnlineNow() },
+            appPhase = read {
+                phase ?: DiagnosticEvents.appPhase(
+                    checkoutOpen, maintenanceReason?.name, isEditingSettings, isScreensaverActive
+                )
+            },
+            sinceLoginS = read {
+                DiagnosticEvents.secondsSince(prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L), System.currentTimeMillis())
+            },
+            sincePrepareS = since(readerPreparedAt),
+            sinceBtCycleS = since(bluetoothCycledAt),
+            sinceScreensaverS = since(screensaverEndedAt),
+            uptimeS = read { (now - android.os.Process.getStartElapsedRealtime()) / 1000 },
+            restartCount = read { restartManager.restartCount },
+            resultExtras = read { result?.extras?.keySet()?.sorted() }
+        )
+    }
+
+    /** See [DiagnosticEvents.withSumUp]. Falls back to the bare detail if that fails. */
+    private fun withSumUp(detail: String, context: SumUpContext, message: String?): String = try {
+        DiagnosticEvents.withSumUp(detail, context, message, affiliateKey.ifBlank { CrashContext.affiliateKey })
+    } catch (t: Throwable) {
+        detail
+    }
+
+    /** Every login result, so the field shows how long a token lasts. */
+    private fun reportLoginResult(resultCode: Int, data: Intent?, closedBy: String?) {
+        try {
+            val now = SystemClock.elapsedRealtime()
+            if (!loginReportLimiter.allow(loginTrigger, now)) return
+            // Built now: a successful result moves the last login time right after this.
+            val detail = DiagnosticEvents.loginDetail(
+                sdkCode = data?.getIntExtra(SumUpAPI.Response.RESULT_CODE, resultCode) ?: resultCode,
+                silent = loginSilent,
+                trigger = loginTrigger,
+                sinceFreshLoginS = DiagnosticEvents.secondsSince(
+                    prefs.getLong(SUMUP_LOGIN_AT_KEY, 0L), System.currentTimeMillis()
+                ),
+                durationMs = if (loginStartedAt > 0L) now - loginStartedAt else null,
+                closedBy = closedBy
+            )
+            reportDiagnostic(DiagnosticKind.SUMUP_LOGIN, detail = { detail })
+        } catch (t: Throwable) {
+            Log.e("Telemetry", "login result not reported: ${t::class.java.name}")
+        }
+    }
+
+    /** Stored for the next start to send: the process is about to exit. */
+    private fun reportSessionRestart(reason: String) {
+        try {
+            PendingDiagnosticStore(UpdateWatchdogReceiver.prefs(this)).add(
+                listOf(
+                    PendingDiagnostic(
+                        java.util.UUID.randomUUID().toString(),
+                        DiagnosticKind.SUMUP_SESSION_RESTART,
+                        System.currentTimeMillis(),
+                        DiagnosticEvents.sessionRestartDetail(reason, sumUpSnapshot())
+                    )
+                )
+            )
+        } catch (t: Throwable) {
+            Log.e("Telemetry", "session restart not recorded: ${t::class.java.name}")
+        }
+    }
+
+    /**
+     * @notice Writes SumUp's own result text to logcat, so a bench session can see
+     *  it in full. Diagnostics carry it capped and with the key blanked, see
+     *  [DiagnosticEvents.INCLUDE_SUMUP_TEXT].
+     * @dev Logs the raw extra, not the "Unknown error" fallback, so a missing
+     *  message reads as null.
      */
     private fun logSumUpFailure(tag: String, what: String, code: Int, data: Intent?) {
         Log.e(tag, "$what - Code: $code, SumUp message: ${data?.getStringExtra(SumUpAPI.Response.MESSAGE)}")
@@ -1190,6 +1806,11 @@ class MainActivity : FragmentActivity() {
     private fun isLockTaskActive(): Boolean =
         getSystemService(ActivityManager::class.java)?.lockTaskModeState !=
             ActivityManager.LOCK_TASK_MODE_NONE
+
+    /** True for a device owner kiosk, where pinning needs no confirmation. */
+    private fun isLockTaskPermitted(): Boolean =
+        getSystemService(DevicePolicyManager::class.java)
+            ?.isLockTaskPermitted(packageName) == true
 
     private fun pinInputs(systemLocked: Boolean) = PinPolicy.Inputs(
         systemLocked = systemLocked,
@@ -1202,7 +1823,8 @@ class MainActivity : FragmentActivity() {
     /**
      * Brings [isPinned] in line with Android and relocks when nothing is
      * deliberately keeping the kiosk unpinned. Called at fixed moments (resume,
-     * screensaver, nightly, auto-pin timer, network back), not on a timer.
+     * screensaver, nightly, auto-pin timer, network back) and after a minute
+     * without a touch.
      */
     fun ensurePinned(reason: String) {
         val locked = isLockTaskActive()
@@ -1243,9 +1865,7 @@ class MainActivity : FragmentActivity() {
             delay(PinPolicy.PIN_VERIFY_DELAY_MS)
             val locked = isLockTaskActive()
             isPinned = locked
-            val permitted = getSystemService(DevicePolicyManager::class.java)
-                ?.isLockTaskPermitted(packageName) == true
-            if (!locked && PinPolicy.retryIgnoredPin(permitted, PinPolicy.shouldBePinned(pinInputs(locked)))) {
+            if (!locked && PinPolicy.retryIgnoredPin(isLockTaskPermitted(), PinPolicy.shouldBePinned(pinInputs(locked)))) {
                 Log.w("ScreenPin", "Pin request was ignored by Android; retrying via auto-pin")
                 scheduleAutoPinIfReady()
             }
@@ -1435,15 +2055,24 @@ class MainActivity : FragmentActivity() {
         }
     }
 
-    /** The Unpin button in settings. Holds until the screensaver starts,
-     *  which relocks (owner, 2026-12-10). */
+    /** The Unpin button in settings. Holds until 5 min pass without a touch in
+     *  the app (owner, 2026-12-24); the screensaver and the nightly run end it
+     *  too. Touches in other apps don't count. */
     fun unpinApp() {
         manualUnpinHold = true
         autoPinJob?.cancel()
         stopAppPinning()
     }
 
+    /** A half-typed amount belongs to a donor who has walked away. The numpad
+     *  also draws in front of the screensaver, so it has to close with it. */
+    private fun discardCustomAmount() {
+        showCustomAmountScreen = false
+        customAmountInput = ""
+    }
+
     fun activateScreensaver() {
+        dropPendingPayment()
         isEditingSettings = false
         // The key screen holds a half-typed key; don't reopen it with the next settings visit.
         showAffiliateKeySettings = false
@@ -1453,6 +2082,8 @@ class MainActivity : FragmentActivity() {
         disclosureView = null
         disclosurePendingUrl = null
         isScreensaverActive = true
+        updateConfirmTag = null
+        discardCustomAmount()
         if (isConnectingCardReader) syntheticCloseReader = "screensaver"
         finishActivity(2)
         disconnectCardReader()
@@ -1469,6 +2100,10 @@ class MainActivity : FragmentActivity() {
     }
 
     fun disconnectCardReader() {
+        if (paymentBusy()) {
+            Log.w("CardReader", "Payment in progress \u2014 reader left connected")
+            return
+        }
         ReaderModuleCoreState.Instance()?.daggerHandler?.sumUpHelperComponent?.getReaderCoreManager()?.let { rm ->
             Log.d("CardReader", "Disconnecting card reader")
             rm.disconnect()
@@ -1504,10 +2139,22 @@ class MainActivity : FragmentActivity() {
                 delay(200L)
             }
             Log.d("BluetoothCycle", "Cycle complete — adapter ON: $isBluetoothEnabled")
+            bluetoothCycledAt = SystemClock.elapsedRealtime()
+            // The settle pause starts here, after the last preparation of the reader.
+            if (isBluetoothEnabled) {
+                delay(PaymentGate.RADIO_GRACE_MS)
+                wakeCardReader()
+            }
+            holdPayments()
         }
     }
 
-    fun authenticate(affiliateKey: String, silent: Boolean = false, startup: Boolean = false) {
+    fun authenticate(
+        affiliateKey: String,
+        silent: Boolean = false,
+        startup: Boolean = false,
+        trigger: LoginTrigger = LoginTrigger.MANUAL
+    ) {
         if (settings.testMode) {
             isLoggedIn = true
             isCardReaderConnected = true
@@ -1551,6 +2198,10 @@ class MainActivity : FragmentActivity() {
         val sumupLogin = SumUpLogin.builder(affiliateKey).build()
         SumUpAPI.openLoginActivity(this@MainActivity, sumupLogin, 1)
         loginInFlight = true
+        loginTrigger = trigger
+        loginSilent = silent
+        loginStartedAt = SystemClock.elapsedRealtime()
+        loginNetworkHeld = true
         if (startup) startupLoginWaiting = true
         interactiveLoginTimeoutJob?.cancel()
         if (!silent) {
@@ -1575,7 +2226,7 @@ class MainActivity : FragmentActivity() {
             // package can launch under lock task. Watchdog dismisses the activity if it
             // stalls (e.g. cached creds expired and SumUp shows the real login form).
             silentLoginWatchdogJob = lifecycleScope.launch {
-                delay(10_000L)
+                delay(LoginGiveUp.WATCHDOG_MS)
                 Log.w("SumUpLogin", "Silent login watchdog — forcing finish on stuck login")
                 // No isOutstanding check needed: none of this job's three cancel
                 // sites can leave this line reachable with no login outstanding.
@@ -1591,7 +2242,7 @@ class MainActivity : FragmentActivity() {
                 // openCardReaderPage), so a throw from the call itself can never
                 // arm it. The no-launch case is covered by the clear right before
                 // openLoginActivity above.
-                syntheticCloseLogin = "login_watchdog"
+                syntheticCloseLogin = LoginGiveUp.FORM_CLOSE_LABEL
                 finishActivity(1)
             }
         }
@@ -1650,8 +2301,9 @@ class MainActivity : FragmentActivity() {
             delay(10 * 60 * 1000L)
             if (isConnectingCardReader) {
                 Log.d("SumUpReader", "Card reader page timed out after 10 min — closing")
+                val snapshot = sumUpSnapshot()
                 reportDiagnostic(DiagnosticKind.CARD_READER_PAGE_TIMEOUT, detail = {
-                    DiagnosticEvents.pageTimeoutDetail()
+                    withSumUp(DiagnosticEvents.pageTimeoutDetail(), snapshot, message = null)
                 })
                 syntheticCloseReader = "pairing_timeout"
                 finishActivity(2)
@@ -1692,66 +2344,13 @@ class MainActivity : FragmentActivity() {
                 Log.i("NightlyRefresh", "Next maintenance at 02:%02d".format(offsetMinutes))
                 delay(DailyMaintenanceSchedule.millisUntilNext(System.currentTimeMillis(), offsetMinutes = offsetMinutes))
 
-                // An install or restart now would lose an open payment's result.
-                var waited = 0L
-                if (checkoutOpen) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
-                while (CheckoutWait.keepWaiting(checkoutOpen, waited)) {
-                    delay(CheckoutWait.POLL_MS)
-                    waited += CheckoutWait.POLL_MS
-                }
-
-                // A kiosk that sat in its screensaver all evening gets its pin
-                // checked here at least once a day. Nobody unpins by hand to
-                // keep it open overnight, so a forgotten manual unpin ends too.
-                manualUnpinHold = false
-                ensurePinned("nightly")
-
-                // Update maintenance runs first: check, download,
-                // install if grace expired / pinning differs. UpdateManager handles
-                // all preflight (battery, network, device-owner). An install restarts
-                // the app anyway; if it does, nothing below runs.
+                // Held before waiting, so no new payment starts from here on.
+                maintenanceHold = true
                 try {
-                    updateManager.refreshSettings(settings)
-                    updateManager.runDailyMaintenance()
-                } catch (c: CancellationException) {
-                    throw c
-                } catch (t: Throwable) {
-                    // As above: ending this loop silently disables auto-update.
-                    Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
-                }
-                // A logged-in, online, idle kiosk restarts its process for a fresh
-                // SumUp session (see NightlyRefreshPolicy); otherwise the old
-                // in-process reinit runs.
-                val refresh = NightlyRefreshPolicy.shouldRestart(
-                    NightlyRefreshPolicy.Inputs(
-                        testMode = settings.testMode,
-                        loggedIn = isLoggedIn,
-                        online = isNetworkAvailable,
-                        updating = showUpdatingOverlay,
-                        editingSettings = isEditingSettings,
-                        maintenanceActive = maintenanceReason != null,
-                        paymentOpen = checkoutOpen,
-                    )
-                )
-                if (refresh) {
-                    relaunchForNightlyRefresh()
-                } else {
-                    Log.d("SumUpDebug", "Scheduled reinit at 2am")
-                    // Guarded, unlike before: this used to sit outside any try, which
-                    // was survivable when the coroutine ended after a single pass. In
-                    // a loop an escape here would end the loop for good — exactly the
-                    // failure this rewrite exists to remove.
-                    try {
-                        performReinit()
-                    } catch (c: CancellationException) {
-                        throw c
-                    } catch (t: Throwable) {
-                        // Throwable, not Exception: an Error here would end the loop,
-                        // and the only thing that re-arms it is authenticate(), which
-                        // a pinned kiosk may never call again. One bad night must not
-                        // cost every future one.
-                        Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
-                    }
+                    runNightlyMaintenance()
+                } finally {
+                    maintenanceHold = false
+                    holdPayments()
                 }
             }
             // The floor. A kiosk busy enough never to idle for
@@ -1759,6 +2358,89 @@ class MainActivity : FragmentActivity() {
             // nowhere else, so this must sit outside the try above — an update
             // maintenance failure must not also cost the nightly flush.
             flushTelemetry("nightly")
+        }
+    }
+
+    /** Back to real payments. The maintenance that follows logs SumUp in again. */
+    private fun endTestMode() {
+        Log.w("TestMode", "Switching test mode off for the night")
+        onSettingsChange(settings.copy(testMode = false))
+        isLoggedIn = false
+        isCardReaderConnected = false
+        // So a login that cannot happen now is retried.
+        autoLoginPending = affiliateKey.isNotBlank()
+    }
+
+    /** One night's maintenance, run while new payments are held. */
+    private suspend fun runNightlyMaintenance() {
+        // Left on by mistake it would thank donors for money that was never taken.
+        if (settings.testMode) endTestMode()
+
+        // Owed from here: any way out of tonight without a restart leaves it for the idle loop.
+        if (!settings.testMode) sessionRefreshPending = true
+
+        // An install or restart now would lose an open payment's result.
+        if (paymentBusy()) Log.i("NightlyRefresh", "Payment open \u2014 waiting before maintenance")
+        if (!CheckoutWait.awaitIdle(::paymentBusy) { delay(it) }) {
+            Log.w("NightlyRefresh", "Payment still open \u2014 no maintenance tonight")
+            return
+        }
+
+        // A kiosk that sat in its screensaver all evening gets its pin
+        // checked here at least once a day. Nobody unpins by hand to
+        // keep it open overnight, so a forgotten manual unpin ends too.
+        manualUnpinHold = false
+        ensurePinned("nightly")
+
+        // Update maintenance runs first: check, download,
+        // install if grace expired / pinning differs. UpdateManager handles
+        // all preflight (battery, network, device-owner). An install restarts
+        // the app anyway; if it does, nothing below runs.
+        try {
+            updateManager.refreshSettings(settings)
+            updateManager.runDailyMaintenance()
+        } catch (c: CancellationException) {
+            throw c
+        } catch (t: Throwable) {
+            // As above: ending this loop silently disables auto-update.
+            Log.e("UpdateManager", "Daily maintenance threw: ${t::class.java.name}: ${t.message}")
+        }
+        // A logged-in, online, idle kiosk restarts its process for a fresh
+        // SumUp session (see NightlyRefreshPolicy); otherwise the old
+        // in-process reinit runs.
+        val refresh = NightlyRefreshPolicy.shouldRestart(
+            NightlyRefreshPolicy.Inputs(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                online = isNetworkAvailable,
+                updating = showUpdatingOverlay,
+                editingSettings = isEditingSettings,
+                maintenanceActive = maintenanceReason != null,
+                paymentOpen = paymentBusy(),
+            )
+        )
+        if (paymentBusy()) {
+            // Neither a restart nor the reinit below: both would cut the payment off.
+            Log.w("NightlyRefresh", "Payment open \u2014 no restart or reinit tonight")
+        } else if (refresh) {
+            relaunchForFreshSession("nightly")
+        } else {
+            Log.d("SumUpDebug", "Scheduled reinit at 2am")
+            // Guarded, unlike before: this used to sit outside any try, which
+            // was survivable when the coroutine ended after a single pass. In
+            // a loop an escape here would end the loop for good — exactly the
+            // failure this rewrite exists to remove.
+            try {
+                performReinit()
+            } catch (c: CancellationException) {
+                throw c
+            } catch (t: Throwable) {
+                // Throwable, not Exception: an Error here would end the loop,
+                // and the only thing that re-arms it is authenticate(), which
+                // a pinned kiosk may never call again. One bad night must not
+                // cost every future one.
+                Log.e("SumUpDebug", "Nightly reinit threw: ${t::class.java.name}: ${t.message}")
+            }
         }
     }
 
@@ -1770,6 +2452,7 @@ class MainActivity : FragmentActivity() {
                 // settings tree above the NoInternet branch, so this open is
                 // non-destructive and exiting settings lands back on
                 // NoInternetScreen until the network is restored.
+                dropPendingPayment()
                 isEditingSettings = true
                 showSetupStatus = true
                 setupStatusFromOffline = true
@@ -1782,6 +2465,7 @@ class MainActivity : FragmentActivity() {
         showSetupStatus = false
         setupStatusFromOffline = false
         isEditingSettings = false
+        holdPayments()
     }
 
     private fun cancelSilentLoginWatchdog() {
@@ -1804,6 +2488,91 @@ class MainActivity : FragmentActivity() {
             return
         }
 
+        val now = SystemClock.elapsedRealtime()
+        val decision = PaymentGate.decide(
+            nowMs = now,
+            readyAtMs = paymentReadyAtMs,
+            bluetoothCycling = isBluetoothCycling(),
+            pendingExists = pendingPaymentAmount != null,
+            maintenanceHold = maintenanceHold,
+            bluetoothOn = isBluetoothEnabled,
+        )
+        when (decision) {
+            PaymentGate.Decision.StartNow -> startCheckout(amount)
+            PaymentGate.Decision.Queue -> queuePayment(amount, queuedAtMs = now)
+            PaymentGate.Decision.Ignore -> Unit
+            PaymentGate.Decision.Held ->
+                Toast.makeText(this, strings.reinitializing, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** A donor's payment is waiting to start or is on screen; disruptive work waits. */
+    private fun paymentBusy(): Boolean = checkoutOpen || pendingPaymentAmount != null
+
+    private fun isBluetoothCycling(): Boolean = bluetoothCycleJob?.isActive == true
+
+    private fun holdPayments() {
+        paymentReadyAtMs = SystemClock.elapsedRealtime() + PaymentGate.SETTLE_MS
+    }
+
+    private fun queuePayment(amount: String, queuedAtMs: Long) {
+        pendingPaymentAmount = amount
+        Log.d("SumUpPayment", "Payment held until the card reader has settled")
+        pendingPaymentJob = lifecycleScope.launch {
+            var now: Long
+            var step: PaymentGate.Step
+            do {
+                delay(PaymentGate.POLL_MS)
+                if (!isNetworkAvailable || !isLoggedIn || maintenanceReason != null) {
+                    Log.w("SumUpPayment", "Held payment dropped \u2014 kiosk offline, logged out or in maintenance")
+                    clearPendingPayment()
+                    return@launch
+                }
+                now = SystemClock.elapsedRealtime()
+                step = PaymentGate.queueStep(
+                    now, paymentReadyAtMs, isBluetoothCycling(), isBluetoothEnabled, queuedAtMs
+                )
+            } while (step == PaymentGate.Step.Wait)
+            if (step == PaymentGate.Step.Drop) {
+                Log.w("SumUpPayment", "Held payment dropped \u2014 Bluetooth still not up after ${now - queuedAtMs}ms")
+                clearPendingPayment()
+                // So the donor knows nothing was charged and can tap again.
+                Toast.makeText(this@MainActivity, TranslationManager.currentStrings().paymentFailed, Toast.LENGTH_LONG).show()
+                return@launch
+            }
+            if (!PaymentGate.isSettled(now, paymentReadyAtMs, isBluetoothCycling(), isBluetoothEnabled)) {
+                Log.w("SumUpPayment", "Not settled after ${now - queuedAtMs}ms \u2014 starting the payment anyway")
+            }
+            clearPendingPayment()
+            startCheckout(amount)
+        }
+    }
+
+    private fun dropPendingPayment() {
+        pendingPaymentJob?.cancel()
+        clearPendingPayment()
+    }
+
+    private fun clearPendingPayment() {
+        pendingPaymentJob = null
+        if (pendingPaymentAmount == null) return
+        pendingPaymentAmount = null
+        // A custom amount keeps its numpad open while it is held.
+        showCustomAmountScreen = false
+        customAmountInput = ""
+    }
+
+    private fun startCheckout(amount: String) {
+        if (checkoutOpen) {
+            Log.w("SumUpPayment", "Checkout already open \u2014 not starting another")
+            return
+        }
+        // Once the breaker trips, SumUp's own answer decides; see [ExpiryBreaker].
+        if (!expiryBreaker.tripped && renewExpiredSession()) {
+            Toast.makeText(this, TranslationManager.currentStrings().reinitializing, Toast.LENGTH_SHORT).show()
+            return
+        }
+
         val title = if (!settings.kioskName.isNullOrBlank()) {
             "SK - ${settings.kioskName}"
         } else {
@@ -1816,13 +2585,18 @@ class MainActivity : FragmentActivity() {
             else -> SumUpPayment.Currency.EUR
         }
 
-        // Stash so the success callback can append to the history log.
-        lastPaymentAmount = runCatching { BigDecimal(amount) }.getOrNull()
+        val record = PendingCheckout(
+            id = PendingCheckout.newId(),
+            amountPlain = amount,
+            currency = settings.currency,
+            startedAtMs = System.currentTimeMillis()
+        )
 
         val paymentBuilder = SumUpPayment.builder()
             .total(BigDecimal(amount))
             .currency(currency)
             .title(title)
+            .foreignTransactionId(record.id)
             .skipSuccessScreen()
             .skipFailedScreen()
 
@@ -1831,9 +2605,37 @@ class MainActivity : FragmentActivity() {
         }
 
         val payment = paymentBuilder.build()
-        checkoutOpen = true
-        SumUpAPI.checkout(this@MainActivity, payment, 3)
+        pendingCheckouts.save(record)
+        try {
+            SumUpAPI.checkout(this@MainActivity, payment, 3)
+        } catch (t: Throwable) {
+            pendingCheckouts.discard()
+            Log.e("SumUpPayment", "Checkout did not start: ${t::class.java.name}: ${t.message}")
+            Toast.makeText(this, TranslationManager.currentStrings().paymentFailed, Toast.LENGTH_LONG).show()
+            return
+        }
+        // Set after the launch, so a checkout that never started blocks nothing.
+        openCheckout.opened()
         Log.d("SumUpPayment", "Payment initiated - Amount: \u20ac$amount, Title: $title")
+    }
+
+    /** A checkout whose money may have moved without a donation record. */
+    private fun reportCheckout(kind: DiagnosticKind, checkout: PendingCheckout, data: Intent? = null) {
+        Log.w("SumUpPayment", "${kind.wire}: ${checkout.id}, ${checkout.amountPlain} ${checkout.currency}")
+        val snapshot = sumUpSnapshot(data)
+        val sumUpMessage = data?.getStringExtra(SumUpAPI.Response.MESSAGE)
+        reportDiagnostic(kind, detail = { withSumUp(checkout.diagnosticDetail(), snapshot, sumUpMessage) })
+    }
+
+    private fun onCheckoutResultLost() {
+        Log.e("SumUpPayment", "No checkout result after 10 min \u2014 taking payments again")
+        // The record stays: a success that still arrives is recorded from it, and otherwise
+        // the next fresh start reports and drops it.
+        val checkout = pendingCheckouts.peek()
+        val snapshot = sumUpSnapshot(phase = "checkout")
+        reportDiagnostic(DiagnosticKind.CHECKOUT_RESULT_LOST, detail = {
+            checkout?.let { withSumUp(it.diagnosticDetail(), snapshot, message = null) }
+        })
     }
 
     fun processCustomAmount(amount: String) {
@@ -1849,8 +2651,11 @@ class MainActivity : FragmentActivity() {
             }
             else -> {
                 makePayment(amount)
-                showCustomAmountScreen = false
-                customAmountInput = ""
+                // Held: the numpad stays, showing progress, until the checkout starts.
+                if (pendingPaymentAmount == null) {
+                    showCustomAmountScreen = false
+                    customAmountInput = ""
+                }
             }
         }
     }
@@ -1869,37 +2674,51 @@ class MainActivity : FragmentActivity() {
         lifecycleScope.launch {
             Toast.makeText(this@MainActivity, strings.reinitializing, Toast.LENGTH_SHORT).show()
             Log.d("SumUpDebug", "Manual reinit triggered")
-            performReinit()
-            Toast.makeText(this@MainActivity, strings.reinitialized, Toast.LENGTH_SHORT).show()
+            if (performReinit()) {
+                Toast.makeText(this@MainActivity, strings.reinitialized, Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    suspend fun performReinit() {
+    /** @return whether the SumUp session came back and the reinit ran to the end. */
+    suspend fun performReinit(): Boolean {
         // Last line of defense: caller already gates, but the 02:00 scheduled
         // reinit and the post-outage AutoReinit path land here directly.
         if (!isNetworkAvailable) {
             Log.w("SumUpDebug", "performReinit skipped — no network")
-            return
+            return false
         }
-        maintenanceReason = MaintenanceReason.Reinitializing
-
-        authenticate(affiliateKey, silent = true)
-        delay(5000L)
-
-        // Reorder rationale: do auth FIRST while BT is still up, then tear the
-        // card reader down and power-cycle the radio. This avoids the SumUp SDK
-        // re-authing against a freshly-cycled BT stack mid-bring-up.
-        disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
-        bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
-        delay(2000L) // 2s grace after BT is up before prepareForCheckout
-
-        // Don't clobber a NetworkOutage state — if connectivity died mid-reinit, keep showing
-        // the offline screen instead of flashing back to the donation grid.
-        if (maintenanceReason == MaintenanceReason.Reinitializing) {
-            maintenanceReason = null
+        if (!CheckoutWait.awaitIdle(::paymentBusy) { delay(it) }) {
+            Log.w("SumUpDebug", "performReinit skipped \u2014 payment still open")
+            return false
         }
-        Log.d("SumUpDebug", "Reinit complete")
-        prepareCardReader()
+        return reinitMutex.withLock {
+            // A payment can have started while waiting for the lock.
+            if (paymentBusy()) return@withLock false
+            maintenanceReason = MaintenanceReason.Reinitializing
+            try {
+                val outcome = reauthenticateSilently(LoginTrigger.REINIT)
+                if (outcome != LoginOutcome.Success) {
+                    Log.w("SumUpDebug", "Reinit stopped — silent login $outcome")
+                    // The login screen takes over, so no payment can start without a session.
+                    return@withLock false
+                }
+
+                // Reorder rationale: do auth FIRST while BT is still up, then tear the
+                // card reader down and power-cycle the radio. This avoids the SumUp SDK
+                // re-authing against a freshly-cycled BT stack mid-bring-up.
+                disconnectCardReader() // fires the BT cycle (off → STATE_OFF → on → STATE_ON)
+                bluetoothCycleJob?.join() // wait until adapter is verifiably back ON
+
+                // The end of the Bluetooth cycle has already woken the reader.
+                Log.d("SumUpDebug", "Reinit complete")
+                true
+            } finally {
+                // Also after a throw, or the maintenance screen never leaves. Only our own
+                // state: a NetworkOutage that started mid-reinit keeps the offline screen.
+                if (maintenanceReason == MaintenanceReason.Reinitializing) maintenanceReason = null
+            }
+        }
     }
 
     override fun onResume() {
@@ -1970,6 +2789,7 @@ class MainActivity : FragmentActivity() {
                         }
                         handleNetworkRestored()
                     } else {
+                        loginNetworkHeld = false
                         // No autoPinJob cancel: an offline kiosk stays pinned too.
                         handleNetworkLost()
                         startWifiCyclingWhileOffline()
@@ -1987,7 +2807,7 @@ class MainActivity : FragmentActivity() {
             while (!isNetworkAvailable) {
                 delay(30_000L)
                 if (isNetworkAvailable) break
-                cycleWifi()
+                if (WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) cycleWifi()
             }
             Log.d("WifiCycle", "Stopped — network restored")
         }
@@ -2024,7 +2844,9 @@ class MainActivity : FragmentActivity() {
         savedNetworkFallbackJob = lifecycleScope.launch {
             delay(5 * 60 * 1000L)
             while (!isNetworkAvailable) {
-                tryConnectToSavedInRangeNetworks()
+                if (WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) {
+                    tryConnectToSavedInRangeNetworks()
+                }
                 if (isNetworkAvailable) break
                 delay(5 * 60 * 1000L)
             }
@@ -2096,6 +2918,8 @@ class MainActivity : FragmentActivity() {
                 Log.d("WifiFallback", "Network restored during attempts — stopping")
                 return
             }
+            // The panel may have been opened while this round was scanning or waiting.
+            if (!WifiHeal.shouldAct(isNetworkAvailable, isReconnectingWifi)) break
             Log.d("WifiFallback", "Attempting $ssid (netId=${config.networkId})")
             val enableOk = try {
                 @Suppress("DEPRECATION")
@@ -2150,8 +2974,8 @@ class MainActivity : FragmentActivity() {
         // one — savedNetworkFallbackJob is cancelled by startConnectivityPolling
         // on the offline→online transition, which is precisely the event this
         // scan is waiting for, as well as by its own re-arm, by onDestroy, and
-        // by lifecycleScope on every configuration change (this Activity
-        // declares no android:configChanges). The receiver closes over the
+        // by lifecycleScope on every configuration change that recreates this
+        // Activity (locale, font size). The receiver closes over the
         // Activity, so a leak here retains a destroyed one.
         //
         // Unregistering twice is harmless — the second throws and is swallowed
@@ -2214,7 +3038,7 @@ class MainActivity : FragmentActivity() {
             val storedKey = prefs.getString("affiliate_key", null)
             if (storedKey.isNullOrEmpty()) return@launch
             if (shouldRetryStartupLogin(autoLoginPending, isLoggedIn, isNetworkAvailable, loginInFlight, firstFrameDone)) {
-                authenticate(storedKey, startup = true)
+                authenticate(storedKey, startup = true, trigger = LoginTrigger.STARTUP)
             }
         }
     }
@@ -2362,11 +3186,13 @@ class MainActivity : FragmentActivity() {
     }
 
     /**
-     * Nightly restart for a fresh SumUp session (see NightlyRefreshPolicy). Separate from
-     * [hardRestart] so it is not counted as an auto-recovery event by RestartManager.
+     * Restart for a fresh SumUp session, nightly (see NightlyRefreshPolicy) or after a checkout
+     * lost it. Separate from [hardRestart] so it is not counted again by RestartManager.
      */
-    private fun relaunchForNightlyRefresh() {
-        Log.i("NightlyRefresh", "Restarting the app for a fresh SumUp session")
+    private fun relaunchForFreshSession(reason: String) {
+        Log.i("SumUpLogin", "Restarting the app for a fresh SumUp session ($reason)")
+        reportSessionRestart(reason)
+        prefs.edit { putString(FRESH_SESSION_REASON_KEY, reason) }
         val intent = Intent(applicationContext, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         }
@@ -2472,9 +3298,9 @@ class MainActivity : FragmentActivity() {
 
         showProvisioningScreen()
 
-        // provisioningScope, not lifecycleScope: this Activity declares no
-        // android:configChanges, so a rotation, locale or dark-mode change
-        // recreates it and would cancel a lifecycleScope coroutine mid-import —
+        // provisioningScope, not lifecycleScope: a locale or font-size change
+        // recreates this Activity and would cancel a lifecycleScope coroutine
+        // mid-import —
         // the same "stuck on the Provisioning… screen forever" outcome the
         // try/finally below exists to prevent, just triggered by the platform
         // instead of a throw. See provisioningScope's doc.
@@ -2576,7 +3402,9 @@ class MainActivity : FragmentActivity() {
         val credentialsOk = imported is ImportResult.Success
 
         // importSettings merges without the overrides, so re-apply them over it.
-        settings = apply.settings
+        // Keeps what the import decided about activation: apply.settings was
+        // merged before it, and would bring back the old destination's.
+        settings = apply.settings.copy(analyticsActivatedAtMs = settings.analyticsActivatedAtMs)
         // installId must exist before the result names it: on a first provision
         // the device has never completed a boot, so SettingsBootstrap has never
         // run and the field is still blank.
@@ -2589,34 +3417,23 @@ class MainActivity : FragmentActivity() {
         settings = settings.copy(logoUri = logo?.uri)
         saveSettings(settings)
 
-        // Distinguishes "the payload carried no destination" (an ordinary,
-        // non-fatal applied result) from "the payload carried one and the
-        // Keystore refused it" -- TelemetryCredentials.save's clear()-on-failure
-        // path leaves isConfigured() false in both cases, but sends the operator
-        // to re-take the export only for the first, which cannot help the
-        // second. There is no signal threaded out of importSettings for this,
-        // so it is re-derived here: TelemetryUrl.check is pure and re-running it
-        // costs nothing, and a URL that validates cleanly on its own but still
-        // isn't configured cannot be a validation failure -- save() only fails
-        // past that point if the store write itself did.
         val destinationConfigured = telemetryCredentials.isConfigured()
-        val importedSecrets = (imported as? ImportResult.Success)?.secrets
-        val importedTelemetryUrl = importedSecrets?.get(SettingsExportFile.KEY_TELEMETRY_URL)
-        val importedTelemetryKey = importedSecrets?.get(SettingsExportFile.KEY_TELEMETRY_KEY)
-        val credentialStoreFailed = !destinationConfigured &&
-            !importedTelemetryUrl.isNullOrBlank() && !importedTelemetryKey.isNullOrBlank() &&
-            TelemetryUrl.check(importedTelemetryUrl) is UrlVerdict.Valid
-        if (credentialStoreFailed) {
-            // Real on a freshly reset tablet where the Keystore is not yet
-            // usable (spec's failure table). Fatal like every other apply-time
-            // failure: the settings write above is not rolled back -- undoing a
-            // successful import would be worse than an accurately reported
-            // failure -- but the operator must not be told to re-export, since
-            // the export was never the problem.
+        val reporting = (imported as? ImportResult.Success)?.reporting ?: ReportingImport.NOT_IN_FILE
+        if (reporting == ReportingImport.NOT_STORED) {
+            // Either the Keystore refused it (real on a freshly reset tablet) or
+            // the URL itself is no good; only the second is fixed by taking the
+            // export again, so they are named apart. The settings write above is
+            // not rolled back: an accurately reported failure is better.
+            val url = (imported as ImportResult.Success).secrets[SettingsExportFile.KEY_TELEMETRY_URL].orEmpty()
             writeProvisioningResult(
                 ProvisioningResult(
                     runId = runId, status = ProvisioningResult.FAILED, at = now,
-                    appVersion = BuildConfig.VERSION_NAME, reason = "credential_store_failed"
+                    appVersion = BuildConfig.VERSION_NAME,
+                    reason = if (TelemetryUrl.check(url) is UrlVerdict.Valid) {
+                        "credential_store_failed"
+                    } else {
+                        "destination_rejected"
+                    }
                 )
             )
             return
@@ -2631,8 +3448,11 @@ class MainActivity : FragmentActivity() {
                 kioskName = settings.kioskName.orEmpty(),
                 affiliateKeyRestored = credentialsOk && affiliateKey.isNotBlank(),
                 destinationConfigured = destinationConfigured,
+                destinationRestoredFromPayload = reporting == ReportingImport.STORED,
+                activated = settings.analyticsActivatedAtMs != 0L,
                 logoApplied = logo != null,
-                logoDecodable = logo?.decodable == true
+                logoDecodable = logo?.decodable == true,
+                ignoredTargetVersion = (imported as? ImportResult.Success)?.ignoredPin
             )
         )
 
@@ -2773,13 +3593,29 @@ class MainActivity : FragmentActivity() {
             // still-present operator is looking at.
             disclosureView = null
             disclosurePendingUrl = null
+            holdPayments()
             prepareCardReader()
         }
     }
 
     fun prepareCardReader() {
-        if (!settings.testMode && isLoggedIn && !isCardReaderConnected && isNetworkAvailable) {
+        // While the radio is cycling, the end of the cycle does this.
+        if (!isBluetoothCycling()) wakeCardReader()
+    }
+
+    private fun wakeCardReader() {
+        if (PaymentGate.mayPrepare(
+                testMode = settings.testMode,
+                loggedIn = isLoggedIn,
+                readerConnected = isCardReaderConnected,
+                online = isNetworkAvailable,
+                checkoutOpen = checkoutOpen,
+                bluetoothOn = isBluetoothEnabled,
+            )
+        ) {
             SumUpAPI.prepareForCheckout()
+            readerPreparedAt = SystemClock.elapsedRealtime()
+            holdPayments()
             Log.d("SumUpPayment", "Card reader prepared for checkout")
         }
     }
@@ -2819,6 +3655,7 @@ class MainActivity : FragmentActivity() {
         val result = SettingsExportFile.parse(jsonString, password)
         if (result !is ImportResult.Success) return result
 
+        val ignoredPin = logIgnoredPin(result.settings)
         settings = SettingsImport.merge(settings, result.settings)
         saveSettings(settings)
         TranslationManager.setLanguage(TranslationManager.fromCode(settings.language))
@@ -2836,26 +3673,40 @@ class MainActivity : FragmentActivity() {
         // directly, so an imported URL faces exactly the same validation an
         // operator-typed one does. A file carrying a destination this build
         // rejects leaves the previous one in place rather than half-applying.
-        val importedUrl = result.secrets[SettingsExportFile.KEY_TELEMETRY_URL]
-        val importedKey = result.secrets[SettingsExportFile.KEY_TELEMETRY_KEY]
-        if (!importedUrl.isNullOrBlank() && !importedKey.isNullOrBlank()) {
-            when (val verdict = telemetryCredentials.save(importedUrl, importedKey)) {
-                is UrlVerdict.Valid -> refreshAnalyticsSnapshot()
-                is UrlVerdict.Invalid ->
-                    Log.w("SettingsImport", "Imported telemetry URL rejected: ${verdict.reason}")
+        val reporting = SettingsExportFile.restoreReporting(result.secrets) { url, key ->
+            saveTelemetryDestination(url, key).also { verdict ->
+                if (verdict is UrlVerdict.Invalid) {
+                    Log.w("SettingsImport", "Imported telemetry destination not stored: ${verdict.reason}")
+                }
             }
         }
-        return result
+        // Also after a failure: a failed store clears the previous destination.
+        if (reporting != ReportingImport.NOT_IN_FILE) refreshAnalyticsSnapshot()
+        return result.copy(reporting = reporting, ignoredPin = ignoredPin)
+    }
+
+    private fun logIgnoredPin(imported: Settings): String? = SettingsImport.ignoredPin(imported)?.also {
+        Log.w("SettingsImport", "Update pin $it is older than this app \u2014 kept on latest")
+    }
+
+    private fun saveTelemetryDestination(url: String, key: String): UrlVerdict = try {
+        destinationBinding.save(url, key)
+    } catch (t: Throwable) {
+        // Dropping the old queue writes to disk. The binding is then left on the
+        // old destination, which keeps flush() from sending to the new one.
+        Log.e("Telemetry", "saving the destination failed: ${t::class.java.name}")
+        UrlVerdict.Invalid("This device could not store the credentials securely.")
     }
 
     /** Applies configuration from an export while leaving its encrypted secrets behind. */
     fun importSettingsOnly(jsonString: String): ImportResult {
         val result = SettingsExportFile.parseSettingsOnly(jsonString)
         if (result !is ImportResult.Success) return result
+        val ignoredPin = logIgnoredPin(result.settings)
         settings = SettingsImport.merge(settings, result.settings)
         saveSettings(settings)
         TranslationManager.setLanguage(TranslationManager.fromCode(settings.language))
-        return result
+        return result.copy(ignoredPin = ignoredPin)
     }
 
     fun authenticateWithBiometrics(context: Context, onSuccess: () -> Unit, onError: (String) -> Unit) {
@@ -2870,6 +3721,8 @@ class MainActivity : FragmentActivity() {
 
         val executor = ContextCompat.getMainExecutor(context)
 
+        // A timeout left over from the last prompt would close this one early.
+        cancelAuthTimeout()
         biometricPrompt = BiometricPrompt(
             activity,
             executor,
@@ -2882,14 +3735,9 @@ class MainActivity : FragmentActivity() {
 
                 override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                     super.onAuthenticationError(errorCode, errString)
+                    cancelAuthTimeout()
                     biometricPrompt?.cancelAuthentication()
                     onError(errString.toString())
-                }
-
-                override fun onAuthenticationFailed() {
-                    super.onAuthenticationFailed()
-                    biometricPrompt?.cancelAuthentication()
-                    onError("Authentication failed")
                 }
             }
         )
@@ -2919,8 +3767,11 @@ class MainActivity : FragmentActivity() {
         val wasEditing = isEditingSettings
         isEditingSettings = !isEditingSettings
         resetState = false
-        if (wasEditing && isLoggedIn && isCardReaderConnected) {
+        if (wasEditing) {
             prepareCardReader()
+            holdPayments()
+        } else {
+            dropPendingPayment()
         }
     }
 
@@ -3056,13 +3907,16 @@ class MainActivity : FragmentActivity() {
                         }
                         TestConnectionState.Succeeded(strings.analyticsTestSucceeded)
                     }
-                    is ActivationResult.Queued -> TestConnectionState.Queued(strings.analyticsTestQueued)
                     is ActivationResult.Blocked -> TestConnectionState.Blocked(analyticsBlockedMessage(result.reason, strings))
                     // result.error is already redacted by the uploader, but the screen
                     // renders view.error (from status) for that — never the raw string here.
                     is ActivationResult.Failed -> TestConnectionState.Failed(strings.analyticsTestFailed)
                 }
-                if (result is ActivationResult.Succeeded && queueKioskName(force = true)) flushTelemetry("kiosk_name")
+                if (result is ActivationResult.Succeeded) {
+                    queueKioskName(force = true)
+                    // activate() sent only its own row; the queue follows now.
+                    flushTelemetry("activation")
+                }
                 refreshAnalyticsSnapshot()
             } catch (c: CancellationException) {
                 throw c
@@ -3190,8 +4044,9 @@ class MainActivity : FragmentActivity() {
      * appended between a flush's `peek` and `remove` is harmless — `remove`
      * deletes only the ids the uploader named.
      */
-    private fun appendDonationTelemetry(amount: BigDecimal) {
-        val settingsNow = settings
+    private fun appendDonationTelemetry(amount: BigDecimal, currency: String) {
+        // The currency the donation was taken in, which may no longer be the configured one.
+        val settingsNow = settings.copy(currency = currency)
         val occurredAtMs = System.currentTimeMillis()
         lifecycleScope.launch(Dispatchers.IO) {
             try {
@@ -3391,7 +4246,8 @@ class MainActivity : FragmentActivity() {
     private fun reportDiagnostic(
         kind: DiagnosticKind,
         detail: (() -> String?)? = null,
-        occurredAtMs: Long = System.currentTimeMillis()
+        occurredAtMs: Long = System.currentTimeMillis(),
+        severity: DiagnosticSeverity? = null
     ) {
         lifecycleScope.launch {
             withContext(Dispatchers.IO) {
@@ -3411,7 +4267,8 @@ class MainActivity : FragmentActivity() {
                     },
                     onError = { t ->
                         Log.e("Telemetry", "diagnostic ${kind.wire} not recorded: ${t::class.java.name}")
-                    }
+                    },
+                    severity = severity
                 )
             }
         }
@@ -3463,13 +4320,15 @@ class MainActivity : FragmentActivity() {
     fun onUpdateBadgeTapped() {
         authenticateWithBiometrics(
             this,
-            onSuccess = { showUpdateConfirm = true },
+            onSuccess = { updateConfirmTag = updateManager.latestKnown?.tag },
             onError = { error -> Toast.makeText(this, error, Toast.LENGTH_SHORT).show() }
         )
     }
 
     fun onUpdateConfirmInstall() {
-        showUpdateConfirm = false
+        val confirmed = updateConfirmValid(updateConfirmTag, updateManager.latestKnown?.tag)
+        updateConfirmTag = null
+        if (!confirmed) return
         // Show the overlay BEFORE startUpdateNow so the user doesn't see the
         // settings screen briefly while preflight + download runs. Preflight
         // failures will flip it back off via onFinishInstall.
@@ -3516,7 +4375,7 @@ class MainActivity : FragmentActivity() {
     }
 
     fun onUpdateConfirmLater() {
-        showUpdateConfirm = false
+        updateConfirmTag = null
     }
 
     fun manualCheckForUpdates() {
@@ -3648,12 +4507,49 @@ class MainActivity : FragmentActivity() {
             Toast.makeText(this, strings.tapAgainToReset, Toast.LENGTH_SHORT).show()
             resetState = true
         } else {
-            prefs.edit() { clear() }
-            val intent = Intent(applicationContext, MainActivity::class.java)
-            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
-            startActivity(intent)
-            finish()
+            resetState = false
+            val armedAt = UpdateWatchdogReceiver.installArmedAt(this)
+            if (AppReset.refused(showUpdatingOverlay, armedAt, System.currentTimeMillis())) {
+                Toast.makeText(this, strings.updateInProgress, Toast.LENGTH_LONG).show()
+                return
+            }
+            lifecycleScope.launch {
+                // Behind any flush in progress, so nothing is sent or written back afterwards.
+                try {
+                    withContext(telemetryFlushDispatcher) {
+                        TelemetryTeardown.clearEverything(telemetryCredentials, telemetryOutbox, telemetryStatusStore)
+                        KioskNameTelemetry.reporter.forget()
+                    }
+                } catch (c: CancellationException) {
+                    throw c
+                } catch (t: Throwable) {
+                    Log.e("Reset", "Clearing reporting data failed: ${t::class.java.name}")
+                }
+                wipeAppData()
+                val intent = Intent(applicationContext, MainActivity::class.java)
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(intent)
+                finish()
+            }
         }
+    }
+
+    /** Everything the app stored, apart from the reporting data cleared before this. */
+    private fun wipeAppData() {
+        AppReset.run(
+            listOf(
+                // First, so a check in flight cannot write update state back.
+                "updater" to { updateManager.dispose() },
+                "SumUp session" to { SumUpAPI.logout() },
+                "files" to { AppReset.deleteOwnedFiles(filesDir) },
+                "update state" to {
+                    listOf("update_state", "update_backup").forEach {
+                        getSharedPreferences(it, MODE_PRIVATE).edit(commit = true) { clear() }
+                    }
+                },
+                "settings" to { prefs.edit(commit = true) { clear() } },
+            )
+        ) { step, t -> Log.e("Reset", "$step failed: ${t::class.java.name}: ${t.message}") }
     }
 }
 
@@ -3670,6 +4566,7 @@ fun AppUI(
     authenticate: (String) -> Unit,
     connectCardReader: () -> Unit,
     makePayment: (String) -> Unit,
+    pendingPaymentAmount: String?,
     settings: Settings,
     onSettingsChange: (Settings) -> Unit,
     openColorPicker: (String) -> Unit,
@@ -3688,6 +4585,7 @@ fun AppUI(
     onShowCustomAmountScreen: (Boolean) -> Unit,
     reinitSumUp: () -> Unit,
     maintenanceReason: MaintenanceReason?,
+    sessionBlocked: Boolean,
     onOfflineSettingsClick: () -> Unit,
     isScreensaverActive: Boolean,
     onResetScreensaver: () -> Unit,
@@ -3899,11 +4797,15 @@ fun AppUI(
             settings = settings,
             versionLabel = "v$currentVersionLabel"
         )
+    } else if (sessionBlocked && !isScreensaverActive) {
+        // Every payment would fail until the owed restart happens.
+        MaintenanceScreen(settings = settings)
     } else if (showCustomAmountScreen) {
         CustomAmountNumpadScreen(
             amount = customAmountInput,
             onAmountChange = onCustomAmountChange,
             onConfirm = { onCustomAmountSubmit(customAmountInput) },
+            paymentPending = pendingPaymentAmount != null,
             onCancel = {
                 onShowCustomAmountScreen(false)
                 onCustomAmountChange("")
@@ -3919,6 +4821,11 @@ fun AppUI(
             onTouch = onResetScreensaver
         )
     } else if (!isNetworkAvailable || !isBluetoothEnabled) {
+        val verifyOperator: (() -> Unit) -> Unit = { onVerified ->
+            authenticateWithBiometrics(context, onVerified) { error ->
+                Toast.makeText(context, error, Toast.LENGTH_SHORT).show()
+            }
+        }
         SetupStatusScreen(
             isNetworkAvailable = isNetworkAvailable,
             isBluetoothEnabled = isBluetoothEnabled,
@@ -3927,12 +4834,14 @@ fun AppUI(
             settings = settings,
             showBack = false,
             onBack = {},
-            onConfigureWifi = onReconnectWifi,
-            onEnableBluetooth = onEnableBluetooth,
-            onDisableBluetooth = onDisableBluetooth
+            // Shown to whoever stands in front of the kiosk, so these need the operator.
+            onConfigureWifi = operatorGated(verifyOperator, onReconnectWifi),
+            onEnableBluetooth = operatorGated(verifyOperator, onEnableBluetooth),
+            onDisableBluetooth = operatorGated(verifyOperator, onDisableBluetooth)
         )
     } else {
         DonationGridScreen(
+            pendingAmount = pendingPaymentAmount,
             onAmountSelected = { amount ->
                 onResetScreensaver()
                 makePayment(amount)

@@ -1,17 +1,16 @@
 package com.sadaqah.kiosk.telemetry
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.sadaqah.kiosk.model.Settings
 import java.time.Instant
 
 /**
  * A closed, fixed set of causes a card-reader or checkout failure can be
- * classified into. Every one of these three failure kinds is fed a vendor
- * SDK's own free-text status message, and [DiagnosticEvents.checkoutNoReaderDetail]
- * fires on a FAILED PAYMENT — exactly where that vendor is most likely to
- * name the transaction. The donor-facing disclosure states in every language
- * it ships that no transaction identifier is ever sent, so nothing narrower
- * than membership in this list may reach an event payload for these kinds.
+ * classified into, so failures can be grouped whatever SumUp's wording says.
+ * The wording itself travels only as `sumup_message`, see
+ * [DiagnosticEvents.INCLUDE_SUMUP_TEXT].
  */
 enum class SumUpFailureCause(val wire: String) {
     TIMEOUT("timeout"),
@@ -70,6 +69,16 @@ data class UpdateInstalledDecision(
  */
 object DiagnosticEvents {
 
+    /**
+     * Whether SumUp's own error text and exception messages are sent. Founder decision
+     * 2026-12-24, for debugging from the field: that wording can name a transaction.
+     * Set to false to stop sending it.
+     */
+    const val INCLUDE_SUMUP_TEXT = true
+
+    /** Longest SumUp or exception text sent, in Unicode code points. */
+    const val SUMUP_TEXT_MAX_CODE_POINTS = 300
+
     fun crash(
         settings: Settings?,
         appVersion: String,
@@ -82,6 +91,7 @@ object DiagnosticEvents {
         val detail = JsonObject().apply {
             addProperty("thread", thread.name)
             addProperty("main", thread.name == "main")
+            sumUpText(chainMessages(throwable), affiliateKey)?.let { addProperty("exception_message", it) }
         }
         return DiagnosticEventResult.Report(
             TelemetryEvent.Diagnostic(
@@ -176,7 +186,8 @@ object DiagnosticEvents {
         // Defaults to a fresh id for every other caller; a drained
         // PendingDiagnostic passes its own id so a re-drain after a failed
         // removeDrained() reports the same event id instead of a new one.
-        id: String = java.util.UUID.randomUUID().toString()
+        id: String = java.util.UUID.randomUUID().toString(),
+        severity: DiagnosticSeverity? = null
     ): DiagnosticEventResult {
         val identity = identityOf(settings, appVersion) ?: return DiagnosticEventResult.NotEnabled
         return DiagnosticEventResult.Report(
@@ -186,7 +197,8 @@ object DiagnosticEvents {
                 occurredAtIso = Instant.ofEpochMilli(occurredAtMs).toString(),
                 detailJson = detailJson,
                 affiliateKey = affiliateKey,
-                id = id
+                id = id,
+                severity = severity ?: kind.severity
             )
         )
     }
@@ -235,19 +247,129 @@ object DiagnosticEvents {
      * following run of token characters into one redacted token, leaving an
      * invalid escape that makes the whole detail get dropped.
      */
-    fun normalizeKioskName(raw: String?): String {
+    fun normalizeKioskName(raw: String?): String = cleanText(raw, KIOSK_NAME_MAX_CODE_POINTS)
+
+    private fun cleanText(raw: String?, maxCodePoints: Int): String {
         val spaced = raw.orEmpty().map { c ->
             if (c.isISOControl() || c == '\u2028' || c == '\u2029') ' ' else c
         }.joinToString("").trim()
-        val capped = if (spaced.codePointCount(0, spaced.length) > KIOSK_NAME_MAX_CODE_POINTS) {
-            spaced.substring(0, spaced.offsetByCodePoints(0, KIOSK_NAME_MAX_CODE_POINTS))
+        val capped = if (spaced.codePointCount(0, spaced.length) > maxCodePoints) {
+            spaced.substring(0, spaced.offsetByCodePoints(0, maxCodePoints))
         } else {
             spaced
         }
         return capped.trimEnd()
     }
 
+    /**
+     * SumUp's text as it may be sent, or null. The key is blanked here and not only when the
+     * row is built, because a row written ahead of a restart waits on disk until then; and
+     * before the cut, so a cut cannot leave half a key behind.
+     */
+    fun sumUpText(message: String?, affiliateKey: String?): String? {
+        if (!INCLUDE_SUMUP_TEXT) return null
+        val scrubbed = TelemetryRedactor.scrub(cleanText(message, Int.MAX_VALUE), affiliateKey)
+        return cleanText(scrubbed, SUMUP_TEXT_MAX_CODE_POINTS).ifEmpty { null }
+    }
+
+    /** The messages down the cause chain, or null when there are none. */
+    private fun chainMessages(throwable: Throwable): String? {
+        val seen = mutableSetOf<Throwable>()
+        return generateSequence(throwable) { it.cause }
+            .takeWhile { seen.add(it) }
+            // A message getter can itself throw, and this runs in the crash handler.
+            .mapNotNull { t -> runCatching { t.message }.getOrNull()?.takeIf { it.isNotBlank() } }
+            .joinToString(" | ")
+            .ifEmpty { null }
+    }
+
+    /** The context fields of a SumUp diagnostic; what SumUp wrote is only described. */
+    fun sumUpContext(context: SumUpContext, message: String?): JsonObject = JsonObject().apply {
+        fun put(name: String, value: Boolean?) = value?.let { addProperty(name, it) }
+        fun put(name: String, value: Number?) = value?.let { addProperty(name, it) }
+        put("sdk_logged_in", context.sdkLoggedIn)
+        put("reader_connected", context.readerConnected)
+        put("bt_on", context.btOn)
+        put("net_validated", context.netValidated)
+        context.appPhase?.let { addProperty("app_phase", it) }
+        put("since_login_s", context.sinceLoginS)
+        put("since_prepare_s", context.sincePrepareS)
+        put("since_bt_cycle_s", context.sinceBtCycleS)
+        put("since_screensaver_s", context.sinceScreensaverS)
+        put("uptime_s", context.uptimeS)
+        put("restart_count", context.restartCount)
+        context.resultExtras?.let { keys ->
+            add("result_extras", JsonArray().apply { keys.forEach { add(it) } })
+        }
+        if (message != null) {
+            val cause = classifySumUpFailure(message)
+            addProperty("msg_phrase", if (cause == SumUpFailureCause.UNKNOWN) "other" else cause.wire)
+            addProperty("msg_len", message.length)
+            addProperty("msg_script", messageScript(message))
+        }
+    }
+
+    /** [detailJson] with the context added, and SumUp's text if [INCLUDE_SUMUP_TEXT]. */
+    fun withSumUp(detailJson: String, context: SumUpContext, message: String?, affiliateKey: String?): String {
+        val detail = JsonParser.parseString(detailJson).asJsonObject
+        sumUpContext(context, message).entrySet().forEach { (name, value) -> detail.add(name, value) }
+        sumUpText(message, affiliateKey)?.let { detail.addProperty("sumup_message", it) }
+        return detail.toString()
+    }
+
+    /** The script most of the letters are in: SumUp has answered in unexpected languages. */
+    private fun messageScript(message: String): String = message
+        .filter { it.isLetter() }
+        .groupingBy {
+            when (Character.UnicodeScript.of(it.code)) {
+                Character.UnicodeScript.LATIN -> "latin"
+                Character.UnicodeScript.ARABIC -> "arabic"
+                Character.UnicodeScript.CYRILLIC -> "cyrillic"
+                else -> "other"
+            }
+        }
+        .eachCount()
+        .maxByOrNull { it.value }
+        ?.key ?: "other"
+
+    /** What the kiosk was doing, the most telling first. */
+    fun appPhase(checkoutOpen: Boolean, maintenance: String?, settingsOpen: Boolean, screensaver: Boolean): String =
+        when {
+            checkoutOpen -> "checkout"
+            maintenance != null -> "maintenance:$maintenance"
+            settingsOpen -> "settings"
+            screensaver -> "screensaver"
+            else -> "grid"
+        }
+
+    /** Null when [sinceMs] is 0, the "never happened" value. */
+    fun secondsSince(sinceMs: Long, nowMs: Long): Long? =
+        if (sinceMs <= 0L) null else (nowMs - sinceMs) / 1000
+
+    fun loginDetail(
+        sdkCode: Int,
+        silent: Boolean,
+        trigger: LoginTrigger,
+        sinceFreshLoginS: Long?,
+        durationMs: Long?,
+        closedBy: String?
+    ): String = JsonObject().apply {
+        addProperty("sdk_code", sdkCode)
+        addProperty("silent", silent)
+        addProperty("trigger", trigger.wire)
+        sinceFreshLoginS?.let { addProperty("since_last_fresh_login_s", it) }
+        durationMs?.let { addProperty("duration_ms", it) }
+        if (!closedBy.isNullOrBlank()) addProperty("closed_by", closedBy)
+    }.toString()
+
+    fun sessionRestartDetail(reason: String, context: SumUpContext): String =
+        sumUpContext(context, message = null).apply {
+            addProperty("reason", reason)
+            context.sinceLoginS?.let { addProperty("session_age_s", it) }
+        }.toString()
+
     const val SUMUP_CODE_NO_RESULT = -1
+    const val SUMUP_CODE_TRANSACTION_FAILED = 2
     const val SUMUP_CODE_NOT_LOGGED_IN = 8
     const val SUMUP_CODE_CARD_READER_SETTINGS_OFF = 14
     const val SUMUP_CODE_UNKNOWN_TRANSACTION_STATUS = 15
@@ -263,7 +385,7 @@ object DiagnosticEvents {
      *  The code itself already travels unfiltered in the `code` field, so
      *  using it here changes nothing about what leaves the device.
      * @param code SumUp's RESULT_CODE extra, or [SUMUP_CODE_NO_RESULT] when absent.
-     * @param message SumUp's MESSAGE extra; read and discarded, never returned.
+     * @param message SumUp's MESSAGE extra; only classified here.
      */
     fun classifySumUpResult(code: Int, message: String?): SumUpFailureCause =
         when (code) {
@@ -277,9 +399,7 @@ object DiagnosticEvents {
     /**
      * Classifies a vendor status message into [SumUpFailureCause] by matching
      * a small set of fixed English phrases SumUp's SDK is documented to use
-     * for these outcomes — never by forwarding any part of the message
-     * itself. The message is discarded the instant this returns; the caller
-     * never has the original text in hand to put on an event.
+     * for these outcomes. No part of the message is in the result.
      *
      * Matching is purely text-based, which is what makes it exhaustively
      * testable against adversarial input — including a message shaped like a
@@ -370,6 +490,16 @@ object DiagnosticEvents {
             addProperty("threshold_ms", thresholdMs)
         }.toString()
 
+    /** How long the SumUp login lasted; left out when no login time is stored. */
+    fun sessionExpiredDetail(nowMs: Long, lastLoginAtMs: Long): String =
+        JsonObject().apply {
+            if (lastLoginAtMs > 0L) addProperty("age_ms", nowMs - lastLoginAtMs)
+        }.toString()
+
+    /** Why the kiosk stopped logging itself in; see `LoginGiveUp`. */
+    fun loginNeededDetail(reason: String): String =
+        JsonObject().apply { addProperty("reason", reason) }.toString()
+
     fun bluetoothWatchdogDetail(offMs: Long): String =
         JsonObject().apply { addProperty("off_ms", offMs) }.toString()
 
@@ -387,13 +517,8 @@ object DiagnosticEvents {
      *  absence, not a null or false value, is what a dashboard reads as genuine.
      *
      *  [cause] must already be one of [SumUpFailureCause]'s wire values — see
-     *  [classifySumUpFailure]. There is deliberately no parameter here that
-     *  accepts the vendor's own message text: `checkout_no_reader` fires on a
-     *  failed *payment*, exactly the moment SumUp's SDK is most likely to name
-     *  the transaction, and the donor-facing disclosure states in every
-     *  language it ships that no transaction identifier is ever sent. A field
-     *  that only ever holds membership in a closed, fixed set cannot violate
-     *  that, no matter what the vendor's text looks like. */
+     *  [classifySumUpFailure]. The vendor's text is added by [withSumUp], the one
+     *  place [INCLUDE_SUMUP_TEXT] governs. */
     fun sumUpFailureDetail(code: Int, cause: SumUpFailureCause, closedBy: String?): String =
         JsonObject().apply {
             addProperty("code", code)
@@ -407,8 +532,15 @@ object DiagnosticEvents {
     fun pageTimeoutDetail(): String =
         JsonObject().apply { addProperty("closed_by", "pairing_timeout") }.toString()
 
-    /** See [sumUpFailureDetail] for why this takes a classified [cause] and
-     *  not the vendor's message. */
+    /** A donor backing out (SumUp's code 2 with its cancel wording) is no fault. */
+    fun checkoutSeverity(code: Int, cause: SumUpFailureCause): DiagnosticSeverity =
+        if (code == SUMUP_CODE_TRANSACTION_FAILED && cause == SumUpFailureCause.CANCELLED) {
+            DiagnosticSeverity.INFO
+        } else {
+            DiagnosticKind.CHECKOUT_FAILED.severity
+        }
+
+    /** As [sumUpFailureDetail]: the vendor's text is added by [withSumUp]. */
     fun checkoutNoReaderDetail(code: Int, cause: SumUpFailureCause): String =
         JsonObject().apply {
             addProperty("code", code)
@@ -417,19 +549,11 @@ object DiagnosticEvents {
 
     /**
      * Renders a throwable's class name and frame list, walking the cause
-     * chain, but never `getMessage()`. A SumUp SDK exception has named a live
-     * transaction in its message text — the same disclosure violation IM-12
-     * covers on the checkout-failure path — and `stackTraceToString()` forwards
-     * that message under the same 32-character scrub IM-12 was raised about,
-     * which does not catch a short message ("TXN-48213" is 9 characters). The
-     * class name and frame list are what an operator actually triages a crash
-     * with — which type, in which file, reached from where — so this loses
-     * only the one field that can carry donor-identifying vendor text. The
-     * cause chain gets the same treatment because SumUp's own exceptions are
-     * commonly wrapped by a plain RuntimeException/IOException whose message is
-     * exactly where an SDK's text tends to end up. `seen` guards against a
-     * throwable that is (directly or indirectly) its own cause, which the JVM
-     * does not itself forbid.
+     * chain. Messages are not part of it: they go in `exception_message`,
+     * where [INCLUDE_SUMUP_TEXT] governs them and the trace's size cap cannot
+     * push frames out for them. `seen` guards against a throwable that is
+     * (directly or indirectly) its own cause, which the JVM does not itself
+     * forbid.
      */
     private fun classAndFrameTrace(throwable: Throwable): String {
         val out = StringBuilder()

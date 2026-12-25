@@ -96,7 +96,7 @@ class DiagnosticEventsTest {
 
     /**
      * The affiliate key can only reach the stack trace text via a frame's own
-     * class/method name, now that the message is never forwarded (IM-18) — an
+     * class/method name, since messages are not part of the trace — an
      * attacker-influenced class name is far-fetched, but the scrub is
      * belt-and-braces and this pins that it still runs over whatever text
      * classAndFrameTrace does produce.
@@ -130,32 +130,30 @@ class DiagnosticEventsTest {
         assertFalse(payload(event)["stack_trace"].asString.contains(key))
     }
 
-    /**
-     * IM-18: neither scrubbing rule catches a short vendor message that names a
-     * transaction without looking like a secret — "TXN-48213" is 9 characters,
-     * far under the 32-char token threshold, and matches no affiliate key. The
-     * only remedy that closes this is never forwarding `getMessage()` at all.
-     */
+    // Exception messages are sent since 2.1.0 (SumUp's wording helps debugging), in their
+    // own field so the trace stays class and frames. See DiagnosticEvents.INCLUDE_SUMUP_TEXT.
+
     @Test
-    fun crashStackTraceNeverIncludesTheExceptionMessage() {
+    fun crashCarriesTheExceptionMessageApartFromTheTrace() {
         val event = reported(
             DiagnosticEvents.crash(
                 enabled, appVersion, Thread.currentThread(),
-                boom("card declined for order TXN-48213"), null, atMs
+                boom("card declined\tfor\norder TXN-48213"), null, atMs
             )
         )
-        val stackTrace = payload(event)["stack_trace"].asString
-        assertFalse(stackTrace.contains("TXN-48213"))
-        assertFalse(stackTrace.contains("card declined"))
+        val payload = payload(event)
+        val message = payload["detail"].asJsonObject["exception_message"].asString
+        assertTrue(message.contains("card declined for order TXN-48213"))
+        assertTrue(message.none { it.isISOControl() })
+        assertFalse(payload["stack_trace"].asString.contains("TXN-48213"))
     }
 
     /**
      * The class name and frame list are what an operator actually triages a
-     * crash with — which line, in which file, reached from where. This pins
-     * that dropping the message does not also drop the part that matters.
+     * crash with — which line, in which file, reached from where.
      */
     @Test
-    fun crashStackTraceStillIdentifiesTheThrowSiteWithoutAMessage() {
+    fun crashStackTraceStillIdentifiesTheThrowSite() {
         val thrown = try {
             throw IllegalStateException("card declined for order TXN-48213")
         } catch (t: Throwable) {
@@ -169,21 +167,28 @@ class DiagnosticEventsTest {
         assertTrue(stackTrace.contains("DiagnosticEventsTest"))
     }
 
-    /** SumUp SDK exceptions are frequently wrapped by a runtime exception whose
-     *  own message is where an SDK's text tends to end up; the cause chain must
-     *  get the same message-free treatment as the top-level throwable. */
+    /** SumUp SDK exceptions are frequently wrapped by a runtime exception, so the
+     *  causes' messages matter as much as the top one. All of it is capped. */
     @Test
-    fun crashStackTraceOmitsTheCauseMessageButKeepsItsClassName() {
-        val cause = IllegalStateException("order TXN-48213 failed")
+    fun crashMessagesCoverTheCauseChainWithoutTheKeyAndAreCapped() {
+        val cause = IllegalStateException("order TXN-48213 failed for sup_afk_abc " + "x ".repeat(400))
         val wrapper = RuntimeException("wrapped", cause)
         val event = reported(
-            DiagnosticEvents.crash(enabled, appVersion, Thread.currentThread(), wrapper, null, atMs)
+            DiagnosticEvents.crash(enabled, appVersion, Thread.currentThread(), wrapper, "sup_afk_abc", atMs)
         )
-        val stackTrace = payload(event)["stack_trace"].asString
-        assertFalse(stackTrace.contains("TXN-48213"))
-        assertFalse(stackTrace.contains("wrapped"))
-        assertTrue(stackTrace.contains("IllegalStateException"))
-        assertTrue(stackTrace.contains("RuntimeException"))
+        val message = payload(event)["detail"].asJsonObject["exception_message"].asString
+        assertTrue(message.startsWith("wrapped | order TXN-48213 failed for [redacted]"))
+        assertTrue(message.codePointCount(0, message.length) <= 300)
+    }
+
+    @Test
+    fun aCrashWithoutAMessageHasNoMessageField() {
+        val event = reported(
+            DiagnosticEvents.crash(
+                enabled, appVersion, Thread.currentThread(), RuntimeException(), null, atMs
+            )
+        )
+        assertNull(payload(event)["detail"].asJsonObject["exception_message"])
     }
 
     // ── update_rollback ──────────────────────────────────────────────────────
@@ -541,7 +546,8 @@ class DiagnosticEventsTest {
         assertEquals("unknown", d["cause"].asString)
     }
 
-    // ── IM-12: the vendor message itself must never reach an event ─────────────
+    // ── The classified detail carries no vendor text ──────────────────────────
+    // The text itself is added only by withSumUp; see SumUpDiagnosticsTest.
 
     /**
      * `checkout_no_reader` fires on a FAILED PAYMENT — precisely the moment a
@@ -643,7 +649,7 @@ class DiagnosticEventsTest {
 
     /** The widened rules must not have widened the one thing that matters: a
      *  message shaped like a transaction identifier still has to fall through
-     *  every branch, because the cause is all that leaves the device. */
+     *  every branch, and the classified detail holds none of the text. */
     @Test
     fun aTransactionCodeStillClassifiesAsUnknownAndCarriesNoText() {
         val cause = DiagnosticEvents.classifySumUpFailure("TX-8837120K")
@@ -760,6 +766,10 @@ class DiagnosticEventsTest {
      *  the SDK; this fails if a SumUp bump renumbers them. */
     @Test
     fun theMirroredResultCodesMatchTheSdk() {
+        assertEquals(
+            com.sumup.merchant.reader.api.SumUpAPI.Response.ResultCode.ERROR_TRANSACTION_FAILED,
+            DiagnosticEvents.SUMUP_CODE_TRANSACTION_FAILED
+        )
         assertEquals(
             com.sumup.merchant.reader.api.SumUpAPI.Response.ResultCode.ERROR_NOT_LOGGED_IN,
             DiagnosticEvents.SUMUP_CODE_NOT_LOGGED_IN

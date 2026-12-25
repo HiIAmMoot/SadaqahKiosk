@@ -372,10 +372,12 @@ if ($Payload -or $Ssid) {
 # --- screen ---------------------------------------------------------------
 Step "configuring screen"
 Sh "settings put system screen_off_timeout 2147483647" -What "screen timeout" -Fatal | Out-Null
+Sh "settings put system accelerometer_rotation 0" -What "auto-rotate off" -Fatal | Out-Null
+Sh "settings put system user_rotation 0" -What "portrait" | Out-Null
 Sh "settings put system screen_brightness_mode 1" -What "adaptive brightness" | Out-Null
 Sh "settings put secure lock_to_app_enabled 1" -What "pinning fallback" | Out-Null
 Sh "svc power stayon true" -What "stay awake while charging" | Out-Null
-Ok "never sleeps, adaptive brightness, pinning allowed"
+Ok "never sleeps, auto-rotate off, portrait, adaptive brightness, pinning allowed"
 
 # --- sound ----------------------------------------------------------------
 # A kiosk stands in a prayer hall: no clicks, chimes or charging sounds. The
@@ -623,7 +625,20 @@ if ($Payload) {
     # carries nothing, so `applied` alone would pass a kiosk that takes no
     # payments and reports nowhere.
     if (-not $result.affiliateKeyRestored)  { Die "applied, but no affiliate key — was the export taken with keys included?" }
-    if (-not $result.destinationConfigured) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+    # Apps before 2.1.0 do not write destinationRestoredFromPayload; they only say
+    # whether some destination is configured.
+    if ($result.PSObject.Properties.Name -contains 'destinationRestoredFromPayload') {
+        if (-not $result.destinationRestoredFromPayload) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+    } else {
+        if (-not $result.destinationConfigured) { Die "applied, but no reporting destination — was the export taken with keys included?" }
+        Warn "this app version cannot say whether the reporting destination came from this payload: check it in Settings > Analytics"
+    }
+    # Apps before 2.1.0 do not report activation, so nothing is said for them.
+    if ($result.PSObject.Properties.Name -contains 'activated') {
+        if ($result.destinationConfigured -and -not $result.activated) {
+            Warn "reporting is set up but not activated: press Test connection on the kiosk (Settings > Analytics)"
+        }
+    }
     if ($Logo -and -not $result.logoDecodable) { Die "logo was copied but could not be decoded — check the image" }
 
     Ok "imported: $($result.kioskCode) / $($result.kioskName), install $($result.installId)"

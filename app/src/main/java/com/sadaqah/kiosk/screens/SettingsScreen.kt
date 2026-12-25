@@ -45,6 +45,7 @@ import com.sadaqah.kiosk.components.ColorSettingRow
 import com.sadaqah.kiosk.components.SettingsSection
 import com.sadaqah.kiosk.screens.ScreensaverStyle
 import com.sadaqah.kiosk.settingsio.ImportResult
+import com.sadaqah.kiosk.settingsio.ReportingImport
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -379,7 +380,7 @@ fun SettingsScreen(
                                 strings.screensaverIdleTimeout, screensaverIdleTimeoutInput, strings.seconds, settings,
                                 onValueChange = { screensaverIdleTimeoutInput = it },
                                 onCommit = {
-                                    val v = screensaverIdleTimeoutInput.toIntOrNull()?.coerceIn(30, 3600) ?: 300
+                                    val v = screensaverIdleTimeoutInput.toIntOrNull()?.coerceIn(30, 3600) ?: 3600
                                     onSettingsChange(settings.copy(screensaverIdleTimeoutSec = v))
                                     screensaverIdleTimeoutInput = v.toString()
                                 }
@@ -736,7 +737,11 @@ fun SettingsScreen(
                         }
                         when (result) {
                             is ImportResult.Success -> {
-                                Toast.makeText(context, strings.settingsImportedSuccessfully, Toast.LENGTH_SHORT).show()
+                                if (result.reporting == ReportingImport.NOT_STORED) {
+                                    Toast.makeText(context, strings.importDestinationNotStored, Toast.LENGTH_LONG).show()
+                                } else {
+                                    Toast.makeText(context, strings.settingsImportedSuccessfully, Toast.LENGTH_SHORT).show()
+                                }
                                 importPassword = ""
                                 onRefresh()
                                 showImportDialog = false

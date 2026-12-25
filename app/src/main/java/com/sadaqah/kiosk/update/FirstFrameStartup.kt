@@ -12,7 +12,7 @@ object FirstFrameStartup {
      *      opens SumUp's activity on top of this one, which can keep this window from ever
      *      drawing until the login returns. After an update, a login slower than the
      *      watchdog window then reads as a failed build and a healthy one is rolled back.
-     *      The attach check matters because the activity is not configChanges-guarded: a
+     *      The attach check matters because the activity can still be recreated: a
      *      recreation between the frame and the post would otherwise open a login from the
      *      dead instance, whose result reaches nobody, next to the new instance's own.
      */

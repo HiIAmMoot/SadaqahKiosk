@@ -34,7 +34,34 @@ object DonationStats {
     )
 
     /** Distinct amount + how many times it occurred + the total it contributed. */
-    data class FrequencyRow(val amount: BigDecimal, val count: Int, val total: BigDecimal)
+    data class FrequencyRow(val amount: BigDecimal, val count: Int, val total: BigDecimal, val currency: String?)
+
+    /** [summarise] for the donations in one currency; null is unknown. */
+    data class CurrencySummary(val currency: String?, val summary: WindowSummary)
+
+    /**
+     * One summary per currency present in the window: [current] first, unknown
+     * last. An empty window gives a single zero summary in [current].
+     */
+    fun summariseByCurrency(
+        entries: List<DonationHistory.Entry>,
+        timeframe: Timeframe,
+        current: String,
+        statsStartedAtMs: Long,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<CurrencySummary> =
+        entries.groupBy { it.currency }
+            .map { (currency, list) -> CurrencySummary(currency, summarise(list, timeframe, statsStartedAtMs, nowMs)) }
+            .filter { it.summary.count > 0 }
+            .sortedWith(compareBy({ it.currency != current }, { it.currency == null }, { it.currency }))
+            .ifEmpty {
+                listOf(CurrencySummary(current, summarise(emptyList(), timeframe, statsStartedAtMs, nowMs)))
+            }
+
+    /** The chart adds amounts up, so it leaves out the other currencies. Unknown
+     *  ones stay: on an upgraded kiosk they are nearly all of the history. */
+    fun chartEntries(entries: List<DonationHistory.Entry>, current: String): List<DonationHistory.Entry> =
+        entries.filter { it.currency == null || it.currency == current }
 
     fun windowMillis(timeframe: Timeframe): Long = when (timeframe) {
         Timeframe.TODAY -> MS_PER_DAY
@@ -98,8 +125,10 @@ object DonationStats {
         val floor = if (statsStartedAtMs > 0) maxOf(windowStart, statsStartedAtMs) else windowStart
         return entries.asSequence()
             .filter { it.timestampMs >= floor && it.timestampMs <= nowMs }
-            .groupBy { it.amount }
-            .map { (amt, list) -> FrequencyRow(amt, list.size, list.fold(BigDecimal.ZERO) { a, e -> a + e.amount }) }
+            .groupBy { it.amount to it.currency }
+            .map { (key, list) ->
+                FrequencyRow(key.first, list.size, list.fold(BigDecimal.ZERO) { a, e -> a + e.amount }, key.second)
+            }
             .sortedWith(compareByDescending<FrequencyRow> { it.count }.thenByDescending { it.total })
             .toList()
     }

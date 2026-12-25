@@ -131,6 +131,7 @@ interface Strings {
     val importPassword: String
     val importPasswordRequired: String
     val importWrongPassword: String
+    val importDestinationNotStored: String
     val importSettingsOnly: String
     val importTitle: String
     val importMessage: String
@@ -320,7 +321,6 @@ interface Strings {
     val analyticsTesting: String
     val analyticsTestSucceeded: String
     val analyticsTestFailed: String
-    val analyticsTestQueued: String
     val analyticsStatus: String
     val analyticsQueued: String
     val analyticsLastUpload: String
@@ -431,6 +431,7 @@ object DutchStrings : Strings {
     override val importPassword = "Importwachtwoord"
     override val importPasswordRequired = "Dit bestand is beveiligd met een wachtwoord. Voer het wachtwoord in om te importeren."
     override val importWrongPassword = "Onjuist wachtwoord"
+    override val importDestinationNotStored = "Instellingen geïmporteerd, maar de rapportagebestemming is niet opgeslagen"
     override val importSettingsOnly = "Alleen instellingen importeren"
     override val importTitle = "Instellingen Importeren"
     override val importMessage = "Plak uw geëxporteerde instellingen JSON:"
@@ -610,7 +611,6 @@ object DutchStrings : Strings {
     override val analyticsTesting = "Bezig met testen..."
     override val analyticsTestSucceeded = "Verbonden. Deze kiosk rapporteert nu."
     override val analyticsTestFailed = "Kon de bestemming niet bereiken."
-    override val analyticsTestQueued = "In de wachtrij achter bestaande gebeurtenissen; wordt daarmee verstuurd."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Wacht op verzending"
     override val analyticsLastUpload = "Laatste upload"
@@ -644,12 +644,12 @@ object DutchStrings : Strings {
     override val disclosureSendsHeading = "Wat wordt verstuurd"
     override val disclosureSendsAmount = "Het bedrag, de valuta en het tijdstip van elke donatie."
     override val disclosureSendsIdentity = "De installatie-ID van deze kiosk, de kioskcode indien ingesteld, en de kiosknaam uit de instellingen."
-    override val disclosureSendsHealth = "De app-versie, en gebeurtenissen over de gezondheid van deze kiosk zelf — herstarts, kaartlezerproblemen, crashes, inclusief de technische details van de crash."
+    override val disclosureSendsHealth = "De app-versie, en gebeurtenissen over de gezondheid van deze kiosk zelf — herstarts, kaartlezerproblemen, crashes, inclusief de technische details van de crash. Ook de foutmeldingen van SumUp, waarin een betalingsreferentie kan staan. Bij een betaling zonder duidelijke uitkomst ook onze betalingsreferentie, het bedrag en de valuta."
     override val disclosureIdentified =
         "Deze rapporten identificeren deze kiosk. Ze zijn niet anoniem."
     override val disclosureNeverHeading = "Wat nooit wordt verstuurd"
     override val disclosureNeverBody =
-        "Namen van donateurs. Kaartnummers of andere kaartgegevens. SumUp-transactie-ID's."
+        "Namen van donateurs. Kaartnummers of andere kaartgegevens."
     override val disclosureDestinationHeading = "Waar het naartoe gaat"
     override val disclosureOffBody =
         "Analyse uitschakelen zorgt dat deze kiosk stopt met het registreren van donatiegegevens en gegevens over de gezondheid van de kiosk zelf, afgezien van een lokale notitie van een storing of terugzetting die ernstig genoeg is om hem opnieuw te laten opstarten — bewaard tot de volgende opstart, en alleen verstuurd als analyse dan weer aanstaat. De bestemming wissen zorgt dat hij stopt met versturen wat al geregistreerd is, en verwijdert wat nog in de wachtrij staat."
@@ -723,6 +723,7 @@ object EnglishStrings : Strings {
     override val importPassword = "Import password"
     override val importPasswordRequired = "This file is password protected. Enter its password to import."
     override val importWrongPassword = "Wrong password"
+    override val importDestinationNotStored = "Settings imported, but the reporting destination was not saved"
     override val importSettingsOnly = "Import settings only"
     override val importTitle = "Import Settings"
     override val importMessage = "Paste your exported settings JSON:"
@@ -816,7 +817,6 @@ object EnglishStrings : Strings {
     override val analyticsTesting = "Testing..."
     override val analyticsTestSucceeded = "Connected. This kiosk is now reporting."
     override val analyticsTestFailed = "Could not reach the destination."
-    override val analyticsTestQueued = "Queued behind existing events; it will send with them."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Waiting to send"
     override val analyticsLastUpload = "Last upload"
@@ -850,12 +850,12 @@ object EnglishStrings : Strings {
     override val disclosureSendsHeading = "What is sent"
     override val disclosureSendsAmount = "The amount, currency and time of each donation."
     override val disclosureSendsIdentity = "This kiosk's install id, its kiosk code if one is set, and the kiosk name set in Settings."
-    override val disclosureSendsHealth = "The app version, and events about this kiosk's own health — restarts, card reader problems, and crashes, including the technical detail of each crash."
+    override val disclosureSendsHealth = "The app version, and events about this kiosk's own health — restarts, card reader problems, and crashes, including the technical detail of each crash. Also SumUp's own error messages, which can contain a payment reference. For a payment without a clear result, also our payment reference, the amount and the currency."
     override val disclosureIdentified =
         "These reports identify this kiosk. They are not anonymous."
     override val disclosureNeverHeading = "What is never sent"
     override val disclosureNeverBody =
-        "Donor names. Card numbers or any card data. SumUp transaction identifiers."
+        "Donor names. Card numbers or any card data."
     override val disclosureDestinationHeading = "Where it goes"
     override val disclosureOffBody =
         "Switching analytics off stops this kiosk recording donation and health data, apart from a local note of a fault or rollback serious enough to restart it — kept until the next startup, and sent only if analytics is on by then. Clearing the destination stops it sending what it has already recorded, and deletes anything still queued."
@@ -929,6 +929,7 @@ object GermanStrings : Strings {
     override val importPassword = "Import-Passwort"
     override val importPasswordRequired = "Diese Datei ist passwortgeschützt. Geben Sie das Passwort ein, um zu importieren."
     override val importWrongPassword = "Falsches Passwort"
+    override val importDestinationNotStored = "Einstellungen importiert, aber das Berichtsziel wurde nicht gespeichert"
     override val importSettingsOnly = "Nur Einstellungen importieren"
     override val importTitle = "Einstellungen Importieren"
     override val importMessage = "Exportierte JSON-Einstellungen einfügen:"
@@ -1108,7 +1109,6 @@ object GermanStrings : Strings {
     override val analyticsTesting = "Wird getestet..."
     override val analyticsTestSucceeded = "Verbunden. Dieser Kiosk meldet jetzt Daten."
     override val analyticsTestFailed = "Ziel konnte nicht erreicht werden."
-    override val analyticsTestQueued = "Hinter bestehenden Ereignissen eingereiht; wird mit ihnen gesendet."
     override val analyticsStatus = "Status"
     override val analyticsQueued = "Wartet auf Versand"
     override val analyticsLastUpload = "Letzter Upload"
@@ -1142,12 +1142,12 @@ object GermanStrings : Strings {
     override val disclosureSendsHeading = "Was gesendet wird"
     override val disclosureSendsAmount = "Betrag, Währung und Uhrzeit jeder Spende."
     override val disclosureSendsIdentity = "Die Installations-ID dieses Kiosks, falls festgelegt der Kiosk-Code, und der in den Einstellungen festgelegte Kiosk-Name."
-    override val disclosureSendsHealth = "Die App-Version sowie Ereignisse zum eigenen Zustand dieses Kiosks — Neustarts, Kartenleser-Probleme, Abstürze, einschließlich der technischen Details des Absturzes."
+    override val disclosureSendsHealth = "Die App-Version sowie Ereignisse zum eigenen Zustand dieses Kiosks — Neustarts, Kartenleser-Probleme, Abstürze, einschließlich der technischen Details des Absturzes. Außerdem die Fehlermeldungen von SumUp, die eine Zahlungsreferenz enthalten können. Bei einer Zahlung ohne klares Ergebnis auch unsere Zahlungsreferenz, Betrag und Währung."
     override val disclosureIdentified =
         "Diese Meldungen identifizieren diesen Kiosk. Sie sind nicht anonym."
     override val disclosureNeverHeading = "Was niemals gesendet wird"
     override val disclosureNeverBody =
-        "Namen von Spendern. Kartennummern oder sonstige Kartendaten. SumUp-Transaktionskennungen."
+        "Namen von Spendern. Kartennummern oder sonstige Kartendaten."
     override val disclosureDestinationHeading = "Wohin es geht"
     override val disclosureOffBody =
         "Analyse ausschalten beendet die Aufzeichnung von Spenden- und Zustandsdaten dieses Kiosks, abgesehen von einer lokalen Notiz zu einem Fehler oder Rollback, der einen Neustart des Kiosks erforderlich macht — aufbewahrt bis zum nächsten Start und nur gesendet, wenn Analyse bis dahin wieder eingeschaltet ist. Das Ziel zu löschen beendet den Versand dessen, was bereits aufgezeichnet wurde, und löscht, was noch in der Warteschlange steht."
@@ -1221,6 +1221,7 @@ object FrenchStrings : Strings {
     override val importPassword = "Mot de passe d'importation"
     override val importPasswordRequired = "Ce fichier est protégé par un mot de passe. Saisissez-le pour importer."
     override val importWrongPassword = "Mot de passe incorrect"
+    override val importDestinationNotStored = "Paramètres importés, mais la destination des rapports n'a pas été enregistrée"
     override val importSettingsOnly = "Importer uniquement les paramètres"
     override val importTitle = "Importer Paramètres"
     override val importMessage = "Coller votre JSON de paramètres exportés:"
@@ -1400,7 +1401,6 @@ object FrenchStrings : Strings {
     override val analyticsTesting = "Test en cours..."
     override val analyticsTestSucceeded = "Connecté. Ce kiosque transmet désormais ses données."
     override val analyticsTestFailed = "Impossible de joindre la destination."
-    override val analyticsTestQueued = "En file derrière les événements existants ; sera envoyé avec eux."
     override val analyticsStatus = "État"
     override val analyticsQueued = "En attente d'envoi"
     override val analyticsLastUpload = "Dernier envoi"
@@ -1434,12 +1434,12 @@ object FrenchStrings : Strings {
     override val disclosureSendsHeading = "Ce qui est envoyé"
     override val disclosureSendsAmount = "Le montant, la devise et l'heure de chaque don."
     override val disclosureSendsIdentity = "L'ID d'installation de ce kiosque, son code de kiosque s'il en a un, et le nom du kiosque défini dans les paramètres."
-    override val disclosureSendsHealth = "La version de l'application, et des événements sur l'état de ce kiosque lui-même — redémarrages, problèmes de lecteur de carte, plantages, y compris le détail technique du plantage."
+    override val disclosureSendsHealth = "La version de l'application, et des événements sur l'état de ce kiosque lui-même — redémarrages, problèmes de lecteur de carte, plantages, y compris le détail technique du plantage. Ainsi que les messages d'erreur de SumUp, qui peuvent contenir une référence de paiement. Pour un paiement sans résultat clair, aussi notre référence de paiement, le montant et la devise."
     override val disclosureIdentified =
         "Ces rapports identifient ce kiosque. Ils ne sont pas anonymes."
     override val disclosureNeverHeading = "Ce qui n'est jamais envoyé"
     override val disclosureNeverBody =
-        "Les noms des donateurs. Les numéros de carte ou toute autre donnée de carte. Les identifiants de transaction SumUp."
+        "Les noms des donateurs. Les numéros de carte ou toute autre donnée de carte."
     override val disclosureDestinationHeading = "Où cela va"
     override val disclosureOffBody =
         "Désactiver les données analytiques arrête l'enregistrement des données de dons et d'état de ce kiosque, à l'exception d'une note locale d'une panne ou d'un retour à une version antérieure assez grave pour le forcer à redémarrer — conservée jusqu'au prochain démarrage, et envoyée uniquement si les données analytiques sont réactivées d'ici là. Effacer la destination arrête l'envoi de ce qui a déjà été enregistré, et supprime ce qui est encore en attente."
@@ -1513,6 +1513,7 @@ object SpanishStrings : Strings {
     override val importPassword = "Contraseña de importación"
     override val importPasswordRequired = "Este archivo está protegido con contraseña. Introdúzcala para importar."
     override val importWrongPassword = "Contraseña incorrecta"
+    override val importDestinationNotStored = "Ajustes importados, pero no se guardó el destino de los informes"
     override val importSettingsOnly = "Importar solo ajustes"
     override val importTitle = "Importar Configuración"
     override val importMessage = "Pega tu JSON de configuración exportado:"
@@ -1692,7 +1693,6 @@ object SpanishStrings : Strings {
     override val analyticsTesting = "Probando..."
     override val analyticsTestSucceeded = "Conectado. Este kiosco ya está informando."
     override val analyticsTestFailed = "No se pudo contactar con el destino."
-    override val analyticsTestQueued = "En cola detrás de eventos existentes; se enviará junto con ellos."
     override val analyticsStatus = "Estado"
     override val analyticsQueued = "Esperando para enviar"
     override val analyticsLastUpload = "Última subida"
@@ -1726,12 +1726,12 @@ object SpanishStrings : Strings {
     override val disclosureSendsHeading = "Qué se envía"
     override val disclosureSendsAmount = "El importe, la moneda y la hora de cada donación."
     override val disclosureSendsIdentity = "El ID de instalación de este kiosco, su código de kiosco si tiene uno configurado, y el nombre del kiosco definido en los ajustes."
-    override val disclosureSendsHealth = "La versión de la app, y eventos sobre el propio estado de este kiosco — reinicios, problemas del lector de tarjetas, fallos, incluido el detalle técnico del fallo."
+    override val disclosureSendsHealth = "La versión de la app, y eventos sobre el propio estado de este kiosco — reinicios, problemas del lector de tarjetas, fallos, incluido el detalle técnico del fallo. También los mensajes de error de SumUp, que pueden incluir una referencia de pago. Si un pago queda sin resultado claro, también nuestra referencia de pago, el importe y la moneda."
     override val disclosureIdentified =
         "Estos informes identifican a este kiosco. No son anónimos."
     override val disclosureNeverHeading = "Qué nunca se envía"
     override val disclosureNeverBody =
-        "Nombres de donantes. Números de tarjeta o cualquier dato de tarjeta. Identificadores de transacción de SumUp."
+        "Nombres de donantes. Números de tarjeta o cualquier dato de tarjeta."
     override val disclosureDestinationHeading = "A dónde va"
     override val disclosureOffBody =
         "Desactivar la analítica hace que este kiosco deje de registrar datos de donaciones y de estado, salvo una nota local de un fallo o una reversión lo bastante grave como para obligarlo a reiniciarse — conservada hasta el siguiente arranque, y enviada solo si la analítica vuelve a estar activada para entonces. Borrar el destino hace que deje de enviar lo que ya ha registrado, y elimina lo que aún está en cola."
@@ -1805,6 +1805,7 @@ object ItalianStrings : Strings {
     override val importPassword = "Password di importazione"
     override val importPasswordRequired = "Questo file è protetto da password. Inseriscila per importare."
     override val importWrongPassword = "Password errata"
+    override val importDestinationNotStored = "Impostazioni importate, ma la destinazione dei report non è stata salvata"
     override val importSettingsOnly = "Importa solo impostazioni"
     override val importTitle = "Importa impostazioni"
     override val importMessage = "Incolla il JSON delle impostazioni esportate:"
@@ -1984,7 +1985,6 @@ object ItalianStrings : Strings {
     override val analyticsTesting = "Test in corso..."
     override val analyticsTestSucceeded = "Connesso. Questo chiosco ora invia i dati."
     override val analyticsTestFailed = "Impossibile raggiungere la destinazione."
-    override val analyticsTestQueued = "In coda dopo gli eventi già presenti; verrà inviato con questi."
     override val analyticsStatus = "Stato"
     override val analyticsQueued = "In attesa di invio"
     override val analyticsLastUpload = "Ultimo invio"
@@ -2018,12 +2018,12 @@ object ItalianStrings : Strings {
     override val disclosureSendsHeading = "Cosa viene inviato"
     override val disclosureSendsAmount = "L'importo, la valuta e l'orario di ogni donazione."
     override val disclosureSendsIdentity = "L'ID di installazione di questo chiosco, il suo codice se impostato, e il nome del chiosco scelto nelle impostazioni."
-    override val disclosureSendsHealth = "La versione dell'app ed eventi sullo stato del chiosco: riavvii, problemi al lettore di carte e arresti anomali, con i dettagli tecnici."
+    override val disclosureSendsHealth = "La versione dell'app ed eventi sullo stato del chiosco: riavvii, problemi al lettore di carte e arresti anomali, con i dettagli tecnici. Anche i messaggi di errore di SumUp, che possono contenere un riferimento di pagamento. Per un pagamento senza esito chiaro, anche il nostro riferimento di pagamento, l'importo e la valuta."
     override val disclosureIdentified =
         "Questi dati identificano il chiosco: non sono anonimi."
     override val disclosureNeverHeading = "Cosa non viene mai inviato"
     override val disclosureNeverBody =
-        "Nomi dei donatori. Numeri o altri dati delle carte. Identificativi delle transazioni SumUp."
+        "Nomi dei donatori. Numeri o altri dati delle carte."
     override val disclosureDestinationHeading = "Destinazione"
     override val disclosureOffBody =
         "Disattivando l'analisi, il chiosco smette di registrare i dati sulle donazioni e sul proprio stato. Fa eccezione una nota locale di un guasto o di un ripristino di una versione precedente abbastanza grave da richiedere un riavvio: resta salvata fino all'avvio successivo e viene inviata solo se a quel punto l'analisi è di nuovo attiva. Cancellando la destinazione si interrompe l'invio dei dati già registrati e si elimina ciò che è ancora in coda."
@@ -2097,6 +2097,7 @@ object TurkishStrings : Strings {
     override val importPassword = "İçe aktarma parolası"
     override val importPasswordRequired = "Bu dosya parola korumalı. İçe aktarmak için parolayı girin."
     override val importWrongPassword = "Yanlış parola"
+    override val importDestinationNotStored = "Ayarlar içe aktarıldı, ancak raporlama hedefi kaydedilmedi"
     override val importSettingsOnly = "Yalnızca ayarları içe aktar"
     override val importTitle = "Ayarları İçe Aktar"
     override val importMessage = "Dışa aktarılan JSON ayarlarını yapıştırın:"
@@ -2276,7 +2277,6 @@ object TurkishStrings : Strings {
     override val analyticsTesting = "Test ediliyor..."
     override val analyticsTestSucceeded = "Bağlandı. Bu kiosk artık veri gönderiyor."
     override val analyticsTestFailed = "Hedefe ulaşılamadı."
-    override val analyticsTestQueued = "Mevcut olayların arkasında sırada; onlarla birlikte gönderilecek."
     override val analyticsStatus = "Durum"
     override val analyticsQueued = "Gönderim bekleniyor"
     override val analyticsLastUpload = "Son gönderim"
@@ -2310,12 +2310,12 @@ object TurkishStrings : Strings {
     override val disclosureSendsHeading = "Neler gönderiliyor"
     override val disclosureSendsAmount = "Her bağışın tutarı, para birimi ve zamanı."
     override val disclosureSendsIdentity = "Bu kioskun kurulum kimliği, varsa kiosk kodu ve ayarlarda belirlenen kiosk adı."
-    override val disclosureSendsHealth = "Uygulama sürümü ve bu kioskun çalışma durumuyla ilgili olaylar — yeniden başlatmalar, kart okuyucu sorunları, çökmeler ve çökmenin teknik ayrıntıları."
+    override val disclosureSendsHealth = "Uygulama sürümü ve bu kioskun çalışma durumuyla ilgili olaylar — yeniden başlatmalar, kart okuyucu sorunları, çökmeler ve çökmenin teknik ayrıntıları. Ayrıca SumUp'ın hata mesajları; bunlar bir ödeme referansı içerebilir. Sonucu belli olmayan bir ödemede ayrıca bizim ödeme referansımız, tutar ve para birimi."
     override val disclosureIdentified =
         "Bu raporlar bu kioskun kimliğini belirtir. Anonim değildirler."
     override val disclosureNeverHeading = "Neler asla gönderilmez"
     override val disclosureNeverBody =
-        "Bağışçı adları. Kart numaraları veya herhangi bir kart verisi. SumUp işlem kimlikleri."
+        "Bağışçı adları. Kart numaraları veya herhangi bir kart verisi."
     override val disclosureDestinationHeading = "Nereye gidiyor"
     override val disclosureOffBody =
         "Analitiği kapatmak bu kioskun bağış ve durum verilerini kaydetmesini durdurur; yalnızca kioskun yeniden başlamasını gerektirecek kadar ciddi bir arıza veya geri almanın yerel bir notu bunun dışındadır — bir sonraki başlangıca kadar saklanır ve yalnızca o sırada analitik tekrar açıksa gönderilir. Hedefi temizlemek zaten kaydedilmiş olanların gönderilmesini durdurur ve sırada bekleyenleri siler."
@@ -2389,6 +2389,7 @@ object ArabicStrings : Strings {
     override val importPassword = "كلمة مرور الاستيراد"
     override val importPasswordRequired = "هذا الملف محمي بكلمة مرور. أدخل كلمة المرور للاستيراد."
     override val importWrongPassword = "كلمة المرور غير صحيحة"
+    override val importDestinationNotStored = "تم استيراد الإعدادات، لكن لم يتم حفظ وجهة التقارير"
     override val importSettingsOnly = "استيراد الإعدادات فقط"
     override val importTitle = "استيراد الإعدادات"
     override val importMessage = "الصق JSON الإعدادات المصدرة:"
@@ -2568,7 +2569,6 @@ object ArabicStrings : Strings {
     override val analyticsTesting = "جارٍ الاختبار..."
     override val analyticsTestSucceeded = "تم الاتصال. هذا الكشك يرسل التقارير الآن."
     override val analyticsTestFailed = "تعذر الوصول إلى الوجهة."
-    override val analyticsTestQueued = "في الطابور خلف الأحداث الحالية؛ سيُرسل معها."
     override val analyticsStatus = "الحالة"
     override val analyticsQueued = "في انتظار الإرسال"
     override val analyticsLastUpload = "آخر رفع"
@@ -2602,12 +2602,12 @@ object ArabicStrings : Strings {
     override val disclosureSendsHeading = "ما الذي يُرسَل"
     override val disclosureSendsAmount = "المبلغ والعملة ووقت كل تبرع."
     override val disclosureSendsIdentity = "معرّف التثبيت لهذا الكشك، ورمز الكشك إن وُجد، واسم الكشك المحدد في الإعدادات."
-    override val disclosureSendsHealth = "إصدار التطبيق، وأحداث عن حالة هذا الكشك نفسه — إعادة التشغيل، مشاكل قارئ البطاقات، الأعطال، بما في ذلك التفاصيل التقنية للعطل."
+    override val disclosureSendsHealth = "إصدار التطبيق، وأحداث عن حالة هذا الكشك نفسه — إعادة التشغيل، مشاكل قارئ البطاقات، الأعطال، بما في ذلك التفاصيل التقنية للعطل. وكذلك رسائل الخطأ من SumUp، وقد تتضمن مرجع دفعة. وعند دفعة بلا نتيجة واضحة، يُرسل أيضًا مرجع الدفع الخاص بنا والمبلغ والعملة."
     override val disclosureIdentified =
         "تُعرّف هذه التقارير هذا الكشك. إنها ليست مجهولة الهوية."
     override val disclosureNeverHeading = "ما لا يُرسَل أبداً"
     override val disclosureNeverBody =
-        "أسماء المتبرعين. أرقام البطاقات أو أي بيانات بطاقة. معرّفات معاملات SumUp."
+        "أسماء المتبرعين. أرقام البطاقات أو أي بيانات بطاقة."
     override val disclosureDestinationHeading = "إلى أين يذهب"
     override val disclosureOffBody =
         "إيقاف التحليلات يوقف تسجيل هذا الكشك لبيانات التبرعات والحالة، باستثناء ملاحظة محلية عن عطل أو رجوع إلى إصدار سابق خطير بما يكفي لإجباره على إعادة التشغيل — تُحفظ حتى تشغيله التالي، ولا تُرسل إلا إذا كانت التحليلات قد أُعيد تفعيلها بحلول ذلك الوقت. مسح الوجهة يوقف إرسال ما تم تسجيله بالفعل، ويحذف ما لا يزال في الانتظار."

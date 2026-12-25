@@ -72,7 +72,16 @@ data class ReleaseInfo(
      * automatic update path while leaving it selectable in Settings.
      */
     val isPreview: Boolean = false
-)
+) {
+    /** A hotfix is installed at the next nightly window, without the grace period. */
+    val isHotfix: Boolean get() = isHotfixBody(body)
+}
+
+private val HOTFIX_LINE = Regex("hotfix:\\s*yes", RegexOption.IGNORE_CASE)
+
+/** True when one whole line of the release notes is `Hotfix: yes`. */
+fun isHotfixBody(body: String): Boolean =
+    body.lineSequence().any { HOTFIX_LINE.matches(it.trim()) }
 
 sealed class UpdateState {
     data object Idle : UpdateState()

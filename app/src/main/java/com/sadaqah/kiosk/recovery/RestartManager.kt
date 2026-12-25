@@ -48,6 +48,9 @@ class RestartManager(
         return tryRestart()
     }
 
+    /** A restart for a dead SumUp session: no failure count needed, same cooldown and cap. */
+    fun recordSessionRestart(): RestartResult = tryRestart()
+
     /** Checks whether a restart would be allowed right now (guards only, ignores failure counts). */
     fun canRestart(): Boolean {
         val restartCount = store.getInt(KEY_RESTART_COUNT)

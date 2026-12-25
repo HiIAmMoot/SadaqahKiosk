@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -53,6 +54,19 @@ data class TargetResolution(
 )
 
 /**
+ * Whether tonight's maintenance installs the target: a pin and a hotfix go at
+ * once, anything else waits out the grace period from when it was first seen.
+ */
+fun shouldInstallTonight(
+    pinned: Boolean,
+    hotfix: Boolean,
+    detectedAtMs: Long,
+    graceDays: Int,
+    nowMs: Long
+): Boolean =
+    pinned || hotfix || (detectedAtMs > 0 && nowMs - detectedAtMs >= graceDays * 86_400_000L)
+
+/**
  * Picks the release every automatic path targets — the update badge, the 02:00
  * maintenance install, the grace-period schedule and "Install now" all read the
  * result via [UpdateManager.latestKnown].
@@ -69,16 +83,103 @@ data class TargetResolution(
  *
  * [eligible] must already be filtered to installable releases, sorted newest-first.
  */
-fun resolveUpdateTarget(eligible: List<ReleaseInfo>, pinned: SemVer?): TargetResolution {
+fun resolveUpdateTarget(
+    eligible: List<ReleaseInfo>,
+    pinned: SemVer?,
+    pinnedIsPreview: Boolean = pinned?.isPreview == true
+): TargetResolution {
     if (pinned == null) {
         return TargetResolution(eligible.firstOrNull { !it.isPreview })
     }
-    if (pinned.isPreview) {
+    if (pinnedIsPreview) {
         val supersededBy = eligible.firstOrNull { !it.isPreview && it.version > pinned }
         if (supersededBy != null) return TargetResolution(supersededBy, pinExpired = true)
     }
     return TargetResolution(eligible.firstOrNull { it.version == pinned })
 }
+
+/**
+ * Whether [release] is the one the watchdog rolled back. The tag names the exact
+ * release; an install armed by a build that stored no tag is matched by version.
+ */
+fun isQuarantined(release: ReleaseInfo, failedTag: String?, failedVersion: String?): Boolean =
+    if (failedTag != null) release.tag == failedTag
+    else failedVersion != null && release.version == SemVer.parse(failedVersion)
+
+/** Pinning the rolled-back release anew is the operator asking for another try. */
+fun pinLiftsQuarantine(oldPin: String, newPin: String, failedTag: String?, failedVersion: String?): Boolean {
+    if (oldPin == newPin) return false
+    val failed = (failedTag ?: failedVersion)?.let(SemVer::parse) ?: return false
+    return SemVer.parse(newPin) == failed
+}
+
+/** The release the grace period is counting for, and when it was first seen. */
+data class DetectedRelease(val tag: String?, val atMs: Long)
+
+/**
+ * What to remember after a check that succeeded with [target]. The time only
+ * carries over for the same release; null when there is nothing to install.
+ */
+fun detectedAfterCheck(stored: DetectedRelease, target: ReleaseInfo?, current: SemVer, nowMs: Long): DetectedRelease? =
+    when {
+        target == null || target.version == current -> null
+        stored.tag == target.tag && stored.atMs > 0 -> stored
+        else -> DetectedRelease(target.tag, nowMs)
+    }
+
+/**
+ * Whether the pin is on a preview: by its tag suffix, or by GitHub's pre-release
+ * box. [storedPreviewPin] remembers the latter once the release is no longer listed.
+ */
+fun pinIsPreview(pinned: SemVer, listed: List<ReleaseInfo>, storedPreviewPin: String?): Boolean =
+    pinned.isPreview ||
+        (listed.firstOrNull { it.version == pinned }?.isPreview ?: (storedPreviewPin == pinned.toString()))
+
+/** Whether the nightly run may install at all. A pin does not override the auto-update switch. */
+fun unattendedInstallAllowed(autoUpdateEnabled: Boolean, quarantined: Boolean): Boolean =
+    autoUpdateEnabled && !quarantined
+
+/** Whether a confirmation given for [confirmedTag] still covers the release now shown. */
+fun updateConfirmValid(confirmedTag: String?, shownTag: String?): Boolean =
+    confirmedTag != null && confirmedTag == shownTag
+
+/** Runs [start] unless a payment is in progress. Returns whether it ran. */
+internal fun claimInstall(paymentBusy: () -> Boolean, start: () -> Unit): Boolean {
+    if (paymentBusy()) return false
+    start()
+    return true
+}
+
+private const val INSTALL_HOLD_POLL_MS = 5_000L
+
+/** Past the watchdog's last check, in case its alarms run late. */
+internal const val INSTALL_HOLD_MAX_MS = (UpdateWatchdogDecision.MAX_PENDING_CHECKS + 2) * 60_000L
+
+/**
+ * Waits while a committed install without a status may still replace this process, so no
+ * payment starts that it would cut off.
+ */
+internal suspend fun holdForInstall(
+    pending: () -> Boolean,
+    sleep: suspend (Long) -> Unit,
+    cover: suspend () -> Unit = {}
+) {
+    if (pending()) cover()
+    var waited = 0L
+    while (waited < INSTALL_HOLD_MAX_MS && pending()) {
+        sleep(INSTALL_HOLD_POLL_MS)
+        waited += INSTALL_HOLD_POLL_MS
+    }
+}
+
+/**
+ * True when [target] can be installed silently over [current].
+ *
+ * All releases of one major version share a `versionCode`, so any minor or patch of it is a
+ * reinstall to Android, older ones included. A higher major is an upgrade. A lower major is a
+ * versionCode downgrade: Android refuses it, and the watchdog couldn't roll back from one.
+ */
+internal fun isInstallable(target: SemVer, current: SemVer): Boolean = target.major >= current.major
 
 fun parseGitHubRepoUrl(url: String): RepoCoords? {
     val cleaned = url.trim().removeSuffix("/").removeSuffix(".git")
@@ -108,7 +209,15 @@ class UpdateManager(
      *  it runs, so only the field this class means to change is changed. */
     private val persistSettings: ((Settings) -> Settings) -> Unit,
     private val onNotification: (UpdateNotification) -> Unit,
-    private val prepareForInstall: () -> Unit = {}
+    private val prepareForInstall: () -> Unit = {},
+    /** Hides again what [prepareForInstall] brought up, while an unconfirmed install is waited out. */
+    private val coverForHold: () -> Unit = {},
+    /** True while a donor's payment is queued or open; nothing is installed over it. */
+    private val paymentBusy: () -> Boolean = { false },
+    /** Null when the releases could not be read. A parameter so a test can fail the request. */
+    private val listReleases: suspend (RepoCoords) -> List<ReleaseInfo>? = {
+        GitHubReleasesClient(it.owner, it.name).listReleases()
+    }
 ) {
     // @Volatile because persistSettings now writes this from Dispatchers.Default
     // as well as from the main thread. Each scope.launch already supplies a
@@ -146,7 +255,27 @@ class UpdateManager(
         get() = prefs.getLong(KEY_UPDATE_DETECTED_AT, 0L)
 
     fun refreshSettings(s: Settings) {
+        val oldPin = settings.autoUpdateTargetVersion
         settings = s
+        if (pinLiftsQuarantine(oldPin, s.autoUpdateTargetVersion, failedReleaseTag(), failedReleaseVersion())) {
+            liftQuarantine()
+        }
+    }
+
+    private fun failedReleaseTag(): String? =
+        prefs.getString(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_TAG, null)
+
+    private fun failedReleaseVersion(): String? =
+        prefs.getString(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_VERSION, null)
+
+    private fun isQuarantinedNow(release: ReleaseInfo): Boolean =
+        isQuarantined(release, failedReleaseTag(), failedReleaseVersion())
+
+    private fun liftQuarantine() {
+        prefs.edit {
+            remove(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_TAG)
+            remove(UpdateWatchdogReceiver.KEY_FAILED_RELEASE_VERSION)
+        }
     }
 
     fun hasActionableUpdate(): Boolean {
@@ -161,26 +290,6 @@ class UpdateManager(
     }
 
     private fun repoCoords(): RepoCoords? = parseGitHubRepoUrl(settings.updateRepoUrl)
-
-    /**
-     * True when [target] can be installed silently from the current build.
-     *
-     * Our release convention is that all releases sharing the same
-     * `major.minor` also share the same `versionCode` — so installing any
-     * `1.3.X` from any other `1.3.Y` is treated by Android as a reinstall, not
-     * a downgrade. Cross-track changes (`1.3.X → 1.4.X`) bump versionCode.
-     *
-     * As a result:
-     *   - Same `(major, minor)` → reinstall (allowed, exact patch level chosen)
-     *   - Higher `(major, minor)` → upgrade (allowed)
-     *   - Lower `(major, minor)` → real versionCode downgrade (blocked — Android
-     *     won't accept it, and the watchdog couldn't roll back from one either)
-     */
-    private fun isInstallable(target: SemVer): Boolean {
-        if (target.major != currentVersion.major) return target.major > currentVersion.major
-        if (target.minor != currentVersion.minor) return target.minor > currentVersion.minor
-        return true // same major.minor — any patch level is a reinstall
-    }
 
     /** Cancels all in-flight work. Must be called from the owning Activity's onDestroy. */
     fun dispose() {
@@ -197,8 +306,10 @@ class UpdateManager(
         if (!hasActionableUpdate()) return null
         if (!settings.autoUpdateEnabled) return null
         if (isPinned()) return null
+        if (latestKnown?.let(::isQuarantinedNow) == true) return null
         val detectedAt = updateAvailableSince
         if (detectedAt == 0L) return null
+        if (latestKnown?.isHotfix == true) return nextDailyMaintenanceAfter(System.currentTimeMillis())
         val graceExpiry = detectedAt + settings.autoUpdateGraceDays * 24L * 60 * 60 * 1000
         return nextDailyMaintenanceAfter(graceExpiry)
     }
@@ -242,19 +353,29 @@ class UpdateManager(
                 return@launch
             }
             try {
-                val client = GitHubReleasesClient(coords.owner, coords.name)
-                val all = client.listReleases()
+                val all = listReleases(coords)
+                if (all == null) {
+                    // What is already known and its grace time stay as they are.
+                    if (!silent) onNotification(UpdateNotification.CheckFailed)
+                    state = UpdateState.Idle
+                    return@launch
+                }
                 // Eligible = anything we could actually install on this device.
-                // Patch-level "downgrades" within the same major.minor track are
-                // fine because they share versionCode (Android sees them as
-                // reinstalls). Cross-track downgrades stay blocked.
+                // Older releases of the same major are fine, they share versionCode
+                // (Android sees them as reinstalls). Lower majors stay blocked.
                 val eligible = all
                     .filter { it.version >= MIN_AUTO_UPDATE_VERSION }
-                    .filter { isInstallable(it.version) }
+                    .filter { isInstallable(it.version, currentVersion) }
                     .sortedByDescending { it.version }
                 availableReleases = eligible
 
-                val resolution = resolveUpdateTarget(eligible, pinnedTarget())
+                val pinned = pinnedTarget()
+                val pinnedIsPreview = pinned != null &&
+                    pinIsPreview(pinned, all, prefs.getString(KEY_PREVIEW_PIN, null))
+                prefs.edit {
+                    if (pinnedIsPreview) putString(KEY_PREVIEW_PIN, pinned.toString()) else remove(KEY_PREVIEW_PIN)
+                }
+                val resolution = resolveUpdateTarget(eligible, pinned, pinnedIsPreview)
                 if (resolution.pinExpired) {
                     Log.d("UpdateManager", "Preview pin '${settings.autoUpdateTargetVersion}' superseded — reverting to latest")
                     try { persistSettings { it.copy(autoUpdateTargetVersion = "latest") } }
@@ -263,35 +384,31 @@ class UpdateManager(
                     }
                 }
                 val target = resolution.target
-                if (target == null) {
-                    Log.d("UpdateManager", "No eligible release found")
-                    latestKnown = null
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
-                    if (!silent) onNotification(UpdateNotification.AlreadyLatest)
-                    state = UpdateState.Idle
-                    return@launch
-                }
-
-                // Drop any stale download AND reset the grace timer if the
-                // resolved target version changed since we last looked.
-                val prev = latestKnown
-                if (prev != null && prev.version != target.version) {
-                    Log.d("UpdateManager", "Resolved target changed (${prev.version} → ${target.version}) — cleaning download + resetting grace timer")
+                val stored = DetectedRelease(prefs.getString(KEY_UPDATE_DETECTED_TAG, null), updateAvailableSince)
+                // Drop any stale download if the target changed since we last looked.
+                if (target != null && stored.tag != null && stored.tag != target.tag) {
+                    Log.d("UpdateManager", "Resolved target changed (${stored.tag} → ${target.tag}) — cleaning download")
                     downloader.cleanupExcept(target.version)
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
+                }
+                val detected = detectedAfterCheck(stored, target, currentVersion, System.currentTimeMillis())
+                prefs.edit {
+                    if (detected == null) {
+                        remove(KEY_UPDATE_DETECTED_AT)
+                        remove(KEY_UPDATE_DETECTED_TAG)
+                    } else {
+                        putLong(KEY_UPDATE_DETECTED_AT, detected.atMs)
+                        putString(KEY_UPDATE_DETECTED_TAG, detected.tag)
+                    }
                 }
                 latestKnown = target
 
-                val isActionable = target.version != currentVersion
-                if (isActionable) {
-                    if (updateAvailableSince == 0L) {
-                        prefs.edit { putLong(KEY_UPDATE_DETECTED_AT, System.currentTimeMillis()) }
-                    }
-                    if (!silent) onNotification(UpdateNotification.UpdateAvailable(target))
-                } else {
-                    prefs.edit { remove(KEY_UPDATE_DETECTED_AT) }
-                    if (!silent) onNotification(UpdateNotification.AlreadyLatest)
+                if (!silent) {
+                    onNotification(
+                        if (target != null && detected != null) UpdateNotification.UpdateAvailable(target)
+                        else UpdateNotification.AlreadyLatest
+                    )
                 }
+                if (target == null) Log.d("UpdateManager", "No eligible release found")
                 state = UpdateState.Idle
             } catch (e: Exception) {
                 Log.e("UpdateManager", "checkForUpdate failed: ${e.message}")
@@ -311,20 +428,21 @@ class UpdateManager(
         if (target.version == currentVersion) return
         if (!preflightOk(silent = true)) return
 
-        // Skip everything when auto-update is off and there's no pin — no
-        // download, no install. Pin acts as opt-in consent.
-        if (!settings.autoUpdateEnabled && !isPinned()) {
-            Log.d("UpdateManager", "Auto-update disabled and not pinned — skipping daily maintenance")
+        // No download either: with auto-update off, or for a rolled-back release,
+        // only Install now installs.
+        val quarantined = isQuarantinedNow(target)
+        if (!unattendedInstallAllowed(settings.autoUpdateEnabled, quarantined)) {
+            Log.d("UpdateManager", "Not installing v${target.version} unattended (autoUpdate=${settings.autoUpdateEnabled}, rolledBack=$quarantined)")
             return
         }
 
-        val shouldInstall = if (isPinned()) {
-            true
-        } else {
-            val detectedAt = updateAvailableSince
-            val grace = settings.autoUpdateGraceDays * 24L * 60 * 60 * 1000
-            detectedAt > 0 && (System.currentTimeMillis() - detectedAt) >= grace
-        }
+        val shouldInstall = shouldInstallTonight(
+            pinned = isPinned(),
+            hotfix = target.isHotfix,
+            detectedAtMs = updateAvailableSince,
+            graceDays = settings.autoUpdateGraceDays,
+            nowMs = System.currentTimeMillis()
+        )
 
         val apk = downloader.download(target) { /* nightly silent */ }
         if (apk == null) {
@@ -353,6 +471,8 @@ class UpdateManager(
             withContext(Dispatchers.Main) { onFinishInstall() }
             return@launch
         }
+        // Tapping Install now is the operator asking for another try.
+        if (isQuarantinedNow(target)) liftQuarantine()
 
         state = UpdateState.Downloading(target, 0)
         val apk = downloader.download(target) { pct ->
@@ -410,22 +530,23 @@ class UpdateManager(
         // other exit — including a cancelled scope — must disarm it, or a
         // torn-down attempt leaves the marker armed and the watchdog "rolls
         // back" the version that is still running 60s later.
-        var installSucceeded = false
+        // True from the commit until the installer reports a failure.
+        var installMayHappen = false
         try {
-            // Safety net for stale pins to a different major.minor track that
-            // would slip past the dropdown filter.
-            if (!isInstallable(target.version)) {
-                Log.w("UpdateManager", "Cross-track downgrade refused — target=${target.version} current=$currentVersion")
+            // Safety net for stale pins to a lower major that would slip past
+            // the dropdown filter.
+            if (!isInstallable(target.version, currentVersion)) {
+                Log.w("UpdateManager", "Downgrade to a lower major refused — target=${target.version} current=$currentVersion")
                 onNotification(UpdateNotification.InstallFailed("downgrade_blocked"))
                 state = UpdateState.Idle
                 withContext(Dispatchers.Main) { onFinishInstall() }
                 return
             }
 
-            // Within the same major.minor track the new APK shares versionCode
+            // Within the same major the new APK shares versionCode
             // with the installed one, so the validator's `newCode < installedCode`
             // check passes without needing allowDowngrade. If a build accidentally
-            // bumped versionCode within a track, this keeps validation strict.
+            // bumped versionCode within a major, this keeps validation strict.
             val validation = validator.validate(
                 apkFile = apkFile,
                 allowDowngrade = false,
@@ -440,11 +561,22 @@ class UpdateManager(
             }
 
             state = UpdateState.ReadyToInstall(target, apkFile.absolutePath)
-            withContext(Dispatchers.Main) { onStartInstall(target) }
+            // Checked and claimed in one main-thread step: onStartInstall covers the
+            // donation grid, so no payment can start after it.
+            val claimed = withContext(Dispatchers.Main) {
+                claimInstall(paymentBusy) { onStartInstall(target) }
+            }
+            if (!claimed) {
+                Log.w("UpdateManager", "Payment in progress — install of v${target.version} deferred")
+                state = UpdateState.Idle
+                withContext(Dispatchers.Main) { onFinishInstall() }
+                return
+            }
             state = UpdateState.Installing(target)
 
             backup.saveCurrentApk()
-            UpdateWatchdogReceiver.arm(context, delayMs = 60_000L)
+            // Read by the new build if the watchdog has to roll it back.
+            prefs.edit().putString(UpdateWatchdogReceiver.KEY_INSTALL_TAG, target.tag).commit()
 
             // UI callback — switch to main thread because the body touches the
             // Window/Activity (system bars, lock task). Synchronous so the install
@@ -469,15 +601,35 @@ class UpdateManager(
             // no-op once this has run.
             consumeSkipSignatureCheckOnce()
 
-            val result = withContext(Dispatchers.IO) { installer.install(apkFile) }
+            val result = withContext(Dispatchers.IO) {
+                // Armed once the APK is staged, so its 60 s start at the commit.
+                installer.install(apkFile) {
+                    UpdateWatchdogReceiver.arm(context, delayMs = 60_000L)
+                    installMayHappen = true
+                }
+            }
             when (result) {
                 is ApkInstaller.Result.Success -> {
-                    installSucceeded = true
                     Log.d("UpdateManager", "Install commit returned SUCCESS")
                     downloader.cleanupAll()
                     // Process dies here; PackageReplacedReceiver relaunches us.
                 }
+                ApkInstaller.Result.Unknown -> {
+                    // Left armed: if this still installs and does not start, it is rolled back.
+                    Log.w("UpdateManager", "No install status for v${target.version} — watchdog stays armed")
+                    onNotification(UpdateNotification.InstallFailed("status_unknown"))
+                    // The updating screen stays over the grid until the watchdog is done
+                    // with it, unless the install replaces this process first.
+                    holdForInstall(
+                        pending = { UpdateWatchdogReceiver.isInstallPending(context) },
+                        sleep = { delay(it) },
+                        cover = { withContext(Dispatchers.Main) { coverForHold() } }
+                    )
+                    state = UpdateState.Idle
+                    withContext(Dispatchers.Main) { onFinishInstall() }
+                }
                 is ApkInstaller.Result.Failed -> {
+                    installMayHappen = false
                     Log.e("UpdateManager", "Install failed status=${result.status} msg=${result.message}")
                     onNotification(UpdateNotification.InstallFailed("commit_failed"))
                     state = UpdateState.Idle
@@ -485,7 +637,7 @@ class UpdateManager(
                 }
             }
         } finally {
-            if (!installSucceeded) {
+            if (!installMayHappen) {
                 UpdateWatchdogReceiver.disarm(context)
             }
             // Unconditional. Guarding this on `hadSkipSignatureCheck` reinstates,
@@ -535,5 +687,7 @@ class UpdateManager(
 
     companion object {
         const val KEY_UPDATE_DETECTED_AT = "update_detected_at_ms"
+        const val KEY_UPDATE_DETECTED_TAG = "update_detected_tag"
+        private const val KEY_PREVIEW_PIN = "update_preview_pin"
     }
 }
